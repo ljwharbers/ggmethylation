@@ -69,9 +69,7 @@ extract_variant_bases = function(reads, sequences, cigars, variants) {
     base   = base[keep]
     in_del = in_del[keep]
 
-    ub  = toupper(base)
-    cls = ifelse(!is.na(ref_uc[vi]) & ub == ref_uc[vi], "ref",
-                 ifelse(!is.na(alt_uc[vi]) & ub == alt_uc[vi], "alt", "other"))
+    cls = .classify_allele(base, ref_uc[vi], alt_uc[vi])
     cls[in_del] = "del"
     per_read[[i]] = list(ri = rep(i, length(vi)), vi = vi, base = base, cls = cls)
   }
@@ -89,6 +87,17 @@ extract_variant_bases = function(reads, sequences, cigars, variants) {
     lane          = reads$lane[ri],
     stringsAsFactors = FALSE
   )
+}
+
+# "ref", "alt" or "other" for each read base against the variant's `ref` and
+# `alt` alleles, compared case-insensitively (vectorised over all three; a
+# missing allele never matches, a missing base gives NA). Shared by
+# extract_variant_bases() and .snv_genotype().
+.classify_allele = function(base, ref, alt) {
+  b = toupper(base)
+  # as.character(): ifelse() returns a logical vector when every test is NA.
+  as.character(ifelse(!is.na(ref) & b == toupper(ref), "ref",
+                      ifelse(!is.na(alt) & b == toupper(alt), "alt", "other")))
 }
 
 # Query positions of the reference positions `targets` in one read, from its

@@ -1,4 +1,4 @@
-# Tests for parse_region, ref_to_seq and the CIGAR/SA helpers in R/utils.R
+# Tests for parse_region, .ref_to_query and the CIGAR/SA helpers in R/utils.R
 
 # --- parse_region ---
 
@@ -107,38 +107,38 @@ test_that(".with_seed removes .Random.seed when there was none before", {
   expect_false(exists(".Random.seed", envir = globalenv()))
 })
 
-# --- ref_to_seq ---
-# ref_to_seq(cigar, ref_start, target_ref_pos) -> single integer query position or NA
+# --- .ref_to_query (R/variant_overlay.R; replaces ref_to_seq) ---
+# .ref_to_query(cigar, pos, targets) -> integer query position per target, or NA
 
-test_that("ref_to_seq M-only alignment maps correctly", {
+test_that(".ref_to_query M-only alignment maps correctly", {
   # 10M from ref 1000; ref pos 1000 -> query 1, ref pos 1004 -> query 5
-  expect_equal(ggmethylation:::ref_to_seq("10M", 1000L, 1000L), 1L)
-  expect_equal(ggmethylation:::ref_to_seq("10M", 1000L, 1004L), 5L)
-  expect_equal(ggmethylation:::ref_to_seq("10M", 1000L, 1009L), 10L)
+  expect_identical(.ref_to_query("10M", 1000L, c(1000L, 1004L, 1009L)), c(1L, 5L, 10L))
 })
 
-test_that("ref_to_seq returns NA for position outside alignment", {
-  expect_equal(ggmethylation:::ref_to_seq("10M", 1000L, 999L), NA_integer_)
-  expect_equal(ggmethylation:::ref_to_seq("10M", 1000L, 1010L), NA_integer_)
+test_that(".ref_to_query returns NA for positions outside the alignment", {
+  expect_identical(.ref_to_query("10M", 1000L, c(999L, 1010L)), c(NA_integer_, NA_integer_))
+  expect_identical(.ref_to_query("*", 1000L, 1000L), NA_integer_)
+  expect_identical(.ref_to_query("10M", 1000L, integer(0)), integer(0))
 })
 
-test_that("ref_to_seq returns NA for position in deletion", {
-  # 5M3D5M from ref 100; deletion covers ref 105-107
-  expect_equal(ggmethylation:::ref_to_seq("5M3D5M", 100L, 105L), NA_integer_)
-  expect_equal(ggmethylation:::ref_to_seq("5M3D5M", 100L, 107L), NA_integer_)
+test_that(".ref_to_query returns NA inside a deletion or skip and maps after it", {
+  # 5M3D5M from ref 100; deletion covers ref 105-107, ref 108 -> query 6
+  expect_identical(.ref_to_query("5M3D5M", 100L, c(104L, 105L, 107L, 108L)),
+                   c(5L, NA, NA, 6L))
+  expect_identical(.ref_to_query("5M3N5M", 100L, c(105L, 107L, 108L)), c(NA, NA, 6L))
 })
 
-test_that("ref_to_seq maps correctly after deletion", {
-  # 5M3D5M from ref 100; ref 108 is first base of second 5M -> query pos 6
-  expect_equal(ggmethylation:::ref_to_seq("5M3D5M", 100L, 108L), 6L)
+test_that(".ref_to_query skips inserted bases", {
+  # 5M2I5M from ref 100: ref 104 -> query 5; query 6-7 are inserted; ref 105 -> 8
+  expect_identical(.ref_to_query("5M2I5M", 100L, c(104L, 105L)), c(5L, 8L))
 })
 
-test_that("ref_to_seq soft clip shifts effective query positions", {
-  # 4S6M from ref 100; ref 100 -> query 5, ref 105 -> query 10
-  expect_equal(ggmethylation:::ref_to_seq("4S6M", 100L, 100L), 5L)
-  expect_equal(ggmethylation:::ref_to_seq("4S6M", 100L, 105L), 10L)
-  # Soft-clipped region has no reference position -> query 1-4 are not reachable by ref coord
-  expect_equal(ggmethylation:::ref_to_seq("4S6M", 100L, 99L), NA_integer_)
+test_that(".ref_to_query counts soft clips but not hard clips", {
+  # 4S6M from ref 100; ref 100 -> query 5, ref 105 -> query 10; ref 99 is
+  # before the alignment (soft-clipped bases have no reference position)
+  expect_identical(.ref_to_query("4S6M", 100L, c(99L, 100L, 105L)), c(NA, 5L, 10L))
+  # A hard clip is not in SEQ: 3H4S6M maps like 4S6M
+  expect_identical(.ref_to_query("3H4S6M2H", 100L, c(100L, 105L)), c(5L, 10L))
 })
 
 # --- parse_sa_tag ---

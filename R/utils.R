@@ -130,52 +130,6 @@ split_cigar = function(cigar) {
   )
 }
 
-#' Map a reference position to a query (read) position via CIGAR
-#'
-#' Walks the CIGAR string to find the 1-based query position that corresponds
-#' to a given 1-based reference position. Returns `NA` if the position falls
-#' in a deletion, is not covered by the read, or is in a soft/hard clip.
-#'
-#' @param cigar Character. A CIGAR string (e.g., `"5S10M2D3M"`).
-#' @param ref_start Integer. The 1-based reference position of the first
-#'   aligned base (the BAM POS field).
-#' @param target_ref_pos Integer. The 1-based reference position to look up.
-#'
-#' @return Integer. The 1-based query position, or `NA_integer_`.
-#'
-#' @keywords internal
-ref_to_seq = function(cigar, ref_start, target_ref_pos) {
-  parsed_cigar = split_cigar(cigar)
-  ops  = parsed_cigar$ops
-  lens = parsed_cigar$lens
-
-  q_pos = 1L
-  r_pos = ref_start
-
-  for (i in seq_along(ops)) {
-    op  = ops[i]
-    len = lens[i]
-
-    if (op %in% c("M", "=", "X")) {
-      if (target_ref_pos >= r_pos && target_ref_pos < r_pos + len) {
-        return(q_pos + (target_ref_pos - r_pos))
-      }
-      q_pos = q_pos + len
-      r_pos = r_pos + len
-    } else if (op %in% c("D", "N")) {
-      if (target_ref_pos >= r_pos && target_ref_pos < r_pos + len) {
-        return(NA_integer_)
-      }
-      r_pos = r_pos + len
-    } else if (op %in% c("I", "S")) {
-      q_pos = q_pos + len
-    }
-    # H: hard clip — consumes neither
-  }
-
-  NA_integer_
-}
-
 #' Parse an SA (Supplementary Alignment) BAM auxiliary tag
 #'
 #' Splits a semicolon-delimited SA tag string into a data.frame, one row per

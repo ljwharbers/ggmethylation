@@ -403,7 +403,7 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
 .mm_codes = function(mm) {
   mm = unique(mm[!is.na(mm)])
   specs = unique(sub(",.*$", "", trimws(unlist(strsplit(mm, ";", fixed = TRUE)))))
-  codes = sub("^[ACGTUN][+-]([A-Za-z]+|[0-9]+)[.?]?$", "\\1", specs)
+  codes = sub(.mm_entry_regex, "\\3", specs)
   codes = codes[codes != specs]
   unique(unlist(lapply(codes, function(cd) {
     if (grepl("^[0-9]+$", cd)) cd else strsplit(cd, "")[[1L]]
@@ -519,9 +519,9 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   }, integer(1L))
   ok = !is.na(q_pos) & q_pos >= 1L & q_pos <= nchar(seqs)
   bases = rep(NA_character_, length(idx))
-  bases[ok] = toupper(substring(seqs[ok], q_pos[ok], q_pos[ok]))
-  ifelse(bases == toupper(ref_base), "REF",
-         ifelse(bases == toupper(alt_base), "ALT", NA_character_))
+  bases[ok] = substring(seqs[ok], q_pos[ok], q_pos[ok])
+  # "other" and a base that cannot be read are no group.
+  unname(c(ref = "REF", alt = "ALT")[.classify_allele(bases, ref_base, alt_base)])
 }
 
 # Keep at most `max_reads` reads, sampled at random (in original order). With
@@ -616,22 +616,18 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   )
 }
 
-# Attach each inserted-base call (query_pos, mod_prob, mod_code) to the CIGAR
-# `I` operation it sits in: the reference anchor, insertion length and 1-based
-# offset within it.
+# Attach each inserted-base call (query_pos, mod_prob, mod_code, ins_op from
+# .parse_mods()) to the CIGAR `I` operation it sits in (row `ins_op` of `dc`):
+# the reference anchor, insertion length and 1-based offset within it.
 .anchor_insertion_sites = function(ins, dc, read_name) {
-  i_rows = dc[dc$type == "I", , drop = FALSE]
-  if (nrow(ins) == 0L || nrow(i_rows) == 0L) return(.empty_insertion_sites())
-  op = vapply(ins$query_pos, function(qp) {
-    m = which(qp >= i_rows$query_start & qp <= i_rows$query_end)
-    if (length(m) == 0L) NA_integer_ else m[1L]
-  }, integer(1L))
+  if (nrow(ins) == 0L) return(.empty_insertion_sites())
+  op = ins$ins_op
   data.frame(
     read_name  = read_name,
-    ref_anchor = i_rows$ref_start[op],
+    ref_anchor = dc$ref_start[op],
     query_pos  = ins$query_pos,
-    ins_offset = ins$query_pos - i_rows$query_start[op] + 1L,
-    ins_length = i_rows$length[op],
+    ins_offset = ins$query_pos - dc$query_start[op] + 1L,
+    ins_length = dc$length[op],
     mod_prob   = ins$mod_prob,
     mod_code   = ins$mod_code,
     stringsAsFactors = FALSE
