@@ -755,7 +755,8 @@ empty_methylation_data = function(gr, mod_code, group_tag, snv_position = NULL) 
     in_g = !is.na(x$sites$group) & x$sites$group == g
     codes = if (by_code) x$mod_code else NA_character_
     rows = lapply(codes, function(cd) {
-      mods = x$sites$mod_prob[in_g & (!by_code | x$sites$mod_code %in% cd)]
+      keep = if (by_code) in_g & x$sites$mod_code %in% cd else in_g
+      mods = x$sites$mod_prob[keep]
       data.frame(
         group           = g,
         mod_code        = cd,

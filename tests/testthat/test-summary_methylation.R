@@ -77,6 +77,18 @@ test_that("with one code the summary keeps one pooled mean, unnamed", {
   expect_output(print(md), "1: [0-9]+ reads, mean methylation [0-9.]+\n")
 })
 
+test_that("a single-code object without a mod_code site column keeps its group means", {
+  md = suppressWarnings(read_methylation(fixture_bam(), "chr1:1000-7000",
+                                         group_tag = "HP", seed = 1))
+  expected = summary(md)
+  md$sites$mod_code = NULL
+  s = summary(md)
+  expect_identical(s$groups, expected$groups)
+  expect_false(anyNA(s$groups$mean_mod_prob))
+  expect_identical(s$overall_mean_mod_prob, expected$overall_mean_mod_prob)
+  expect_output(print(md), "1: [0-9]+ reads, mean methylation [0-9.]+\n")
+})
+
 test_that("with several codes the summary and print report each code's mean", {
   md = suppressWarnings(read_methylation(fixture_bam(), "chr1:1000-7000",
                                          mod_code = c("m", "h"), group_tag = "HP",
