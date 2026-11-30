@@ -123,3 +123,30 @@ jobs:
       - name: No non-ASCII characters in string literals (R/)
         if: always()
         run: Rscript tools/check_ascii_strings.R R
+
+  fixtures:
+    name: Fixture copies identical
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare tests/testthat/fixtures/ with inst/extdata/
+        run: |
+          status=0
+          for f in tests/testthat/fixtures/*; do
+            name=$(basename "$f")
+            copy="inst/extdata/$name"
+            if [ ! -f "$copy" ]; then
+              echo "::error file=$f::$name is missing from inst/extdata/ (both fixture copies must match)."
+              status=1
+            elif ! cmp -s "$f" "$copy"; then
+              echo "::error file=$copy::$name differs between tests/testthat/fixtures/ and inst/extdata/."
+              status=1
+            else
+              echo "identical: $name"
+            fi
+          done
+          exit $status
