@@ -495,13 +495,9 @@ read_annotations = function(genome = NULL, txdb = NULL, gtf = NULL, region,
   chrom     = as.character(GenomicRanges::seqnames(region_gr))
   txdb_seqs = as.character(GenomicRanges::seqnames(GenomicRanges::seqinfo(txdb)))
   if (!chrom %in% txdb_seqs) {
-    shown = paste(utils::head(txdb_seqs, 10L), collapse = ", ")
-    if (length(txdb_seqs) > 10L) {
-      shown = paste0(shown, ", ... (", length(txdb_seqs), " total)")
-    }
     warning(
       "Chromosome '", chrom, "' of `region` is not among the annotation's ",
-      "sequences (", shown, "); returning no genes. ",
+      "sequences (", .format_contigs(txdb_seqs), "); returning no genes. ",
       "Check the chromosome naming (e.g. 'chr1' vs '1').",
       call. = FALSE
     )
@@ -593,7 +589,7 @@ read_annotations = function(genome = NULL, txdb = NULL, gtf = NULL, region,
     tx_id     = as.integer(txs$tx_id),
     tx_name   = as.character(txs$tx_name),
     gene_name = gene_name_vec,
-    strand    = as.character(BiocGenerics::strand(txs)),
+    strand    = as.character(GenomicRanges::strand(txs)),
     tx_start  = GenomicRanges::start(txs),
     tx_end    = GenomicRanges::end(txs),
     stringsAsFactors = FALSE

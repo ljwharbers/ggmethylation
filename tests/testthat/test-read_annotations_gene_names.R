@@ -3,6 +3,13 @@
 
 skip_if_not_installed("GenomicFeatures")
 
+# makeTxDb() has moved from GenomicFeatures to txdbmaker
+.make_txdb = if (requireNamespace("txdbmaker", quietly = TRUE)) {
+  txdbmaker::makeTxDb
+} else {
+  getExportedValue("GenomicFeatures", "makeTxDb")
+}
+
 .gff3_line = function(type, start, end, strand, attrs, phase = ".") {
   paste("chr1", "test", type, start, end, ".", strand, phase, attrs, sep = "\t")
 }
@@ -54,12 +61,7 @@ test_that("a GFF3 gives gene names from the parent gene, and collapses per gene"
 
 test_that("a TxDb labels genes with its gene IDs", {
   skip_if_not_installed("AnnotationDbi")
-  make_txdb = if (requireNamespace("txdbmaker", quietly = TRUE)) {
-    txdbmaker::makeTxDb
-  } else {
-    getExportedValue("GenomicFeatures", "makeTxDb")
-  }
-  txdb = suppressWarnings(make_txdb(
+  txdb = suppressWarnings(.make_txdb(
     transcripts = data.frame(tx_id = 1:2, tx_name = c("NM_1", "NM_2"),
                              tx_chrom = "chr1", tx_strand = "-",
                              tx_start = c(1000L, 1000L), tx_end = c(2000L, 1500L)),
@@ -70,4 +72,19 @@ test_that("a TxDb labels genes with its gene IDs", {
   ann = read_annotations(txdb = txdb, region = "chr1:900-2100")
   expect_identical(ann$transcripts$gene_name, "7157")
   expect_identical(ann$transcripts$tx_name, "NM_1")
+  expect_identical(ann$transcripts$strand, "-")
+})
+
+test_that("an unknown chromosome warns with the annotation's sequences", {
+  txdb = suppressWarnings(.make_txdb(
+    transcripts = data.frame(tx_id = 1:12, tx_name = paste0("T", 1:12),
+                             tx_chrom = paste0("chr", 1:12), tx_strand = "+",
+                             tx_start = 1000L, tx_end = 2000L),
+    splicings = data.frame(tx_id = 1:12, exon_rank = 1L, exon_start = 1000L,
+                           exon_end = 2000L)
+  ))
+  expect_warning(
+    read_annotations(txdb = txdb, region = "1:1000-2000"),
+    "sequences \\(chr1, chr2, .*, chr10, \\.\\.\\. \\(12 total\\)\\)"
+  )
 })
