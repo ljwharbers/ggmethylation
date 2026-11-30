@@ -1,0 +1,59 @@
+# Checks on every pull request and every push to main, next to R-CMD-check.
+# Each check is its own job, so a failure names its cause. Nothing here needs
+# a secret (GITHUB_TOKEN is read-only and only spares pak the API rate limit),
+# so the checks also run for pull requests from forks.
+#
+#   Integration tests        tests/testthat/test-integration.R on the shipped
+#                            synthetic modBAM; a skipped test fails the job
+#   Docs current             man/ and NAMESPACE match the roxygen comments
+#                            (roxygen2 pinned to RoxygenNote in DESCRIPTION)
+#   House rules              `=` assignment; no non-ASCII string literal in R/
+#   Fixture copies           tests/testthat/fixtures/ == inst/extdata/
+#   Review figures           tools/render_review_figures.R, uploaded as the
+#                            `review-figures` artifact
+#   Coverage                 covr, in the job summary; never fails
+#
+# Every job's commands also run locally; see the scripts in tools/.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+name: PR checks
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its running checks; every push to main
+# gets a group of its own, so those runs always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+  R_KEEP_PKG_SOURCE: yes
+
+jobs:
+  integration:
+    name: Integration tests (synthetic BAM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          extra-packages: any::testthat
+
+      - name: Run test-integration.R (fails on any skip)
+        run: |
+          export GGMETHYLATION_TEST_BAM="$GITHUB_WORKSPACE/inst/extdata/synthetic.bam"
+          export GGMETHYLATION_TEST_REGION="chr1:1000-7000"
+          Rscript tools/run_integration_tests.R
