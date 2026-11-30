@@ -289,6 +289,64 @@ test_that("plot_insertion_locus() validates the call and colour arguments", {
                "`colour_ambiguous`")
 })
 
+# --- B1: chained loci ---
+
+# Four 300 bp carriers at anchors 100, 109, 118, 127 (one locus, median anchor
+# A = 113, W = 300); each has one inserted-base call, carrier k at offset k,
+# and reference calls at 105 and 120. n1 spans the locus.
+chain_md = function() {
+  rn = c("c1", "c2", "c3", "c4", "n1")
+  reads = data.frame(
+    read_name = rn, start = 1L, end = 400L, bam_pos = 1L, bam_end = 400L,
+    strand = "+", is_supplementary = FALSE, sa_chrom = NA_character_,
+    sa_pos = NA_integer_, clip_side = NA_character_, stringsAsFactors = FALSE
+  )
+  anchors = c(100L, 109L, 118L, 127L)
+  cf = data.frame(
+    type = "I", ref_start = anchors, ref_end = NA_integer_,
+    query_start = anchors, query_end = anchors + 299L, length = 300L,
+    read_name = rn[1:4], stringsAsFactors = FALSE
+  )
+  sites = expand.grid(position = c(105L, 120L), read_name = rn,
+                      stringsAsFactors = FALSE)
+  sites$mod_prob = 0.5
+  sites$mod_code = "m"
+  ins = data.frame(
+    read_name = rn[1:4], ref_anchor = anchors, query_pos = anchors + 1:4,
+    ins_offset = 1:4, ins_length = 300L, mod_prob = 0.5, mod_code = "m",
+    stringsAsFactors = FALSE
+  )
+  structure(
+    list(reads = reads, sites = sites, insertion_sites = ins,
+         region = GenomicRanges::GRanges("chr1", IRanges::IRanges(1L, 2000L)),
+         mod_code = "m", group_tag = NULL, cigar_features = cf),
+    class = "methylation_data"
+  )
+}
+
+test_that("every carrier of a chained locus has its inserted bases drawn (B1)", {
+  md = chain_md()
+  locus = list_insertion_loci(md, tol_pos = 10L, min_reads = 2L)
+  expect_equal(locus$anchor_pos, 113L)
+  p = plot_insertion_locus(md, locus, show_smoothed = FALSE)
+  seg = layer_of(p, "GeomSegment")
+  # Inserted base k of carrier k sits at A + k - 1, whatever the carrier's
+  # own anchor; reference calls keep the locus-wide mapping (105 stays at 105,
+  # 120 >= A moves to 420) for every read.
+  expect_setequal(unique(seg$x), c(105, 113, 114, 115, 116, 420))
+  ins_x = seg[seg$x %in% 113:116, ]
+  expect_equal(nrow(ins_x), 4L)
+  expect_equal(length(unique(round(abs(ins_x$y)))), 4L)  # one per carrier lane
+
+  # A row without the new columns (older output) still plots, silently, with
+  # the old selection: calls within tol_pos of A only (carriers at 109, 118).
+  old_row = locus[, setdiff(names(locus), c("carrier_anchors", "anchor_min",
+                                            "anchor_max"))]
+  expect_silent(p_old <- plot_insertion_locus(md, old_row, show_smoothed = FALSE))
+  seg_old = layer_of(p_old, "GeomSegment")
+  expect_setequal(unique(seg_old$x), c(105, 114, 115, 420))
+})
+
 test_that("list_insertion_loci() validates its arguments (I7)", {
   md = pil_md()
   for (bad in list(NA, "a", -1, c(1, 2))) {

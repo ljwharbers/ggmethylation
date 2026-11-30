@@ -41,14 +41,18 @@ insertion_sites = function(data) {
 #' [plot_insertion_locus()] to visualise that locus.
 #'
 #' A read is a **carrier** when it has an insertion in the locus whose length is
-#' within `tol_len` of the locus median length. A read is a **non-carrier** when
-#' its alignment spans the locus on both sides (it starts at or before
-#' `anchor_pos - tol_pos` and ends at or after `anchor_pos + tol_pos`) and it
-#' has no insertion of at least `min_length` within `tol_pos` of the anchor.
-#' Reads with an insertion of a different length at the locus (another allele)
-#' are neither carriers nor non-carriers, and neither are reads that end or
-#' start within `tol_pos` of the anchor (often soft-clipped at the insertion
-#' breakpoint).
+#' within `tol_len` of the locus median length; its first such insertion (by
+#' position) is the one recorded for it (`carriers`, `carrier_anchors`), and
+#' only that insertion's calls count for the locus. Because anchors are
+#' chained, the carriers' anchors can lie further than `tol_pos` from the
+#' median anchor `anchor_pos`; the locus spans `anchor_min` to `anchor_max`.
+#' A read is a **non-carrier** when its alignment spans the locus on both sides
+#' (it starts at or before `anchor_min - tol_pos` and ends at or after
+#' `anchor_max + tol_pos`) and it has no insertion of at least `min_length`
+#' between those two positions. Reads with an insertion of a different length
+#' at the locus (another allele) are neither carriers nor non-carriers, and
+#' neither are reads that end or start inside that span (often soft-clipped at
+#' the insertion breakpoint).
 #'
 #' @param data A `methylation_data` object produced by [read_methylation()].
 #' @param tol_pos Non-negative integer. Maximum distance in base pairs between
@@ -76,20 +80,27 @@ insertion_sites = function(data) {
 #'       `data$cigar_features`, this is the first reference base after the
 #'       insertion: the inserted bases lie between `anchor_pos - 1` and
 #'       `anchor_pos`.}
+#'     \item{anchor_min, anchor_max}{Integer. Smallest and largest anchor of
+#'       the carriers' insertions (equal to `anchor_pos` when all carriers
+#'       share one anchor).}
 #'     \item{n_carriers}{Integer. Number of reads carrying an insertion at this
 #'       locus.}
 #'     \item{n_noncarriers}{Integer. Number of reads that span the locus
-#'       (from `anchor_pos - tol_pos` to `anchor_pos + tol_pos`) and carry no
+#'       (from `anchor_min - tol_pos` to `anchor_max + tol_pos`) and carry no
 #'       insertion there.}
 #'     \item{median_length}{Integer. Median insertion length across carriers.}
 #'     \item{length_min}{Integer. Minimum insertion length in the locus.}
 #'     \item{length_max}{Integer. Maximum insertion length in the locus.}
 #'     \item{mean_ins_mod_prob}{Numeric or NA. Mean modification probability
-#'       across the carriers' inserted-base calls at this locus (all
+#'       across the carriers' inserted-base calls at this locus (each
+#'       carrier's calls from its recorded insertion; all
 #'       modification codes pooled). NA when `data$insertion_sites` has no
 #'       rows for this locus.}
 #'     \item{carriers}{List-column. Per locus, a named integer vector of the
 #'       carrier reads' insertion lengths, named by `read_name`.}
+#'     \item{carrier_anchors}{List-column. Per locus, a named integer vector of
+#'       the anchor of each carrier's insertion, named by `read_name` (same
+#'       order as `carriers`).}
 #'     \item{noncarriers}{List-column. Per locus, the `read_name`s of the
 #'       non-carrier reads.}
 #'     \item{tol_pos, tol_len}{The tolerances used, so [plot_insertion_locus()]
@@ -130,6 +141,8 @@ list_insertion_loci = function(data, tol_pos = 10L, tol_len = 0.20,
     locus_id         = character(0L),
     chrom            = character(0L),
     anchor_pos       = integer(0L),
+    anchor_min       = integer(0L),
+    anchor_max       = integer(0L),
     n_carriers       = integer(0L),
     n_noncarriers    = integer(0L),
     median_length    = integer(0L),
@@ -139,6 +152,7 @@ list_insertion_loci = function(data, tol_pos = 10L, tol_len = 0.20,
     stringsAsFactors = FALSE
   )
   empty_out$carriers    = list()
+  empty_out$carrier_anchors = list()
   empty_out$noncarriers = list()
   empty_out$tol_pos     = integer(0L)
   empty_out$tol_len     = numeric(0L)
@@ -183,23 +197,31 @@ list_insertion_loci = function(data, tol_pos = 10L, tol_len = 0.20,
     anchor  = as.integer(stats::median(carrier_rows$ref_start))
     med_len = as.integer(stats::median(carrier_rows$length))
 
-    # Non-carriers: reads spanning anchor_pos +/- tol_pos on both sides, with
-    # no insertion (of at least min_length) within tol_pos of the anchor.
-    # Reads with an other-length insertion there belong to neither set.
-    near = abs(ins$ref_start - anchor) <= tol_pos
-    other_allele  = setdiff(unique(ins$read_name[near]), carrier_names)
-    spans_locus   = read_start <= (anchor - tol_pos) & read_end >= (anchor + tol_pos)
-    noncarrier_mask = spans_locus & !(all_read_names %in% c(carrier_names, other_allele))
-    noncarriers   = all_read_names[noncarrier_mask]
-
-    # Insertion length per carrier read (its first matching insertion)
+    # Insertion length and anchor per carrier read (its first insertion in
+    # the locus, by position)
     first = !duplicated(carrier_rows$read_name)
     carrier_len = stats::setNames(carrier_rows$length[first],
                                   carrier_rows$read_name[first])
+    carrier_anchors = stats::setNames(as.integer(carrier_rows$ref_start[first]),
+                                      carrier_rows$read_name[first])
+
+    # The locus spans its carriers' anchors: chained anchors can lie further
+    # than tol_pos from the median anchor.
+    anchor_min = min(carrier_anchors)
+    anchor_max = max(carrier_anchors)
+
+    # Non-carriers: reads spanning anchor_min - tol_pos .. anchor_max + tol_pos,
+    # with no insertion (of at least min_length) in that span. Reads with an
+    # other-length insertion there belong to neither set.
+    near = ins$ref_start >= (anchor_min - tol_pos) & ins$ref_start <= (anchor_max + tol_pos)
+    other_allele  = setdiff(unique(ins$read_name[near]), carrier_names)
+    spans_locus   = read_start <= (anchor_min - tol_pos) & read_end >= (anchor_max + tol_pos)
+    noncarrier_mask = spans_locus & !(all_read_names %in% c(carrier_names, other_allele))
+    noncarriers   = all_read_names[noncarrier_mask]
 
     # Mean mod_prob over the carriers' own inserted bases at this locus
     mean_mod = NA_real_
-    ins_sub = .carrier_insertion_sites(ins_sites, carrier_len, anchor, tol_pos)
+    ins_sub = .carrier_insertion_sites(ins_sites, carrier_len, carrier_anchors)
     if (nrow(ins_sub) > 0L) {
       mean_mod = mean(ins_sub$mod_prob, na.rm = TRUE)
     }
@@ -210,6 +232,8 @@ list_insertion_loci = function(data, tol_pos = 10L, tol_len = 0.20,
       locus_id          = locus_id,
       chrom             = chrom,
       anchor_pos        = anchor,
+      anchor_min        = anchor_min,
+      anchor_max        = anchor_max,
       n_carriers        = n_carriers,
       n_noncarriers     = length(noncarriers),
       median_length     = med_len,
@@ -219,6 +243,7 @@ list_insertion_loci = function(data, tol_pos = 10L, tol_len = 0.20,
       stringsAsFactors  = FALSE
     )
     row$carriers    = list(carrier_len)
+    row$carrier_anchors = list(carrier_anchors)
     row$noncarriers = list(noncarriers)
     row$tol_pos     = tol_pos
     row$tol_len     = tol_len
@@ -284,17 +309,24 @@ list_insertion_loci = function(data, tol_pos = 10L, tol_len = 0.20,
   unname(split(idx, group))
 }
 
-# Inserted-base calls belonging to a locus: the carrier reads' calls anchored
-# within `tol_pos` of `anchor`, from the insertion whose length is the one
-# recorded for that carrier (so a second, other insertion nearby on the same
-# read is not mixed in).
-.carrier_insertion_sites = function(ins_sites, carrier_len, anchor, tol_pos) {
+# Inserted-base calls belonging to a locus: each carrier read's calls from the
+# insertion recorded for it, i.e. anchored at `carrier_anchors[read]` with
+# length `carrier_len[read]` (both named by read), so a second insertion on
+# the same read is not mixed in. Shared by list_insertion_loci() and
+# plot_insertion_locus(). With `carrier_anchors = NULL` (a locus row from
+# before 0.7.0) the anchor test is the older one: within `tol_pos` of `anchor`.
+.carrier_insertion_sites = function(ins_sites, carrier_len, carrier_anchors = NULL,
+                                    anchor = NULL, tol_pos = NULL) {
   if (is.null(ins_sites) || nrow(ins_sites) == 0L) {
     return(ins_sites[integer(0L), , drop = FALSE])
   }
-  keep = ins_sites$read_name %in% names(carrier_len) &
-    abs(ins_sites$ref_anchor - anchor) <= tol_pos
-  keep[keep] = ins_sites$ins_length[keep] ==
-    carrier_len[ins_sites$read_name[keep]]
+  keep = ins_sites$read_name %in% names(carrier_len)
+  rn = ins_sites$read_name[keep]
+  at_anchor = if (is.null(carrier_anchors)) {
+    abs(ins_sites$ref_anchor[keep] - anchor) <= tol_pos
+  } else {
+    ins_sites$ref_anchor[keep] == carrier_anchors[rn]
+  }
+  keep[keep] = ins_sites$ins_length[keep] == carrier_len[rn] & at_anchor
   ins_sites[keep, , drop = FALSE]
 }

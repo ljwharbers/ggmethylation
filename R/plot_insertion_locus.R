@@ -20,6 +20,14 @@
 #' beyond `W` (carriers with a longer insertion than the median) are not drawn;
 #' such carriers are marked with `>` at the right boundary.
 #'
+#' The same mapping holds for every read. A carrier whose own insertion is
+#' anchored at `a` != `A` (anchors of one locus can differ by up to
+#' `anchor_max - anchor_min`) still has its inserted bases drawn in the
+#' insertion block, and its reference bases keep their reference columns, so
+#' that a column is the same reference base in every read. For such a carrier
+#' the reference bases between `a` and `A` therefore appear on the other side
+#' of its insertion from where they lie in the read.
+#'
 #' Use [list_insertion_loci()] to find loci; pass one row of its output.
 #'
 #' @param data A `methylation_data` object produced by [read_methylation()].
@@ -187,8 +195,13 @@ plot_insertion_locus = function(data, locus,
   rf_sites$region   = rep("right", nrow(rf_sites))
 
   # The carriers' own inserted bases; those beyond the drawn width are clipped.
+  # Each carrier's calls come from its own insertion (its recorded anchor);
+  # a locus row without `carrier_anchors` (before 0.7.0) uses anchor +/- tol_pos.
+  carrier_anchors = if ("carrier_anchors" %in% names(locus)) {
+    locus$carrier_anchors[[1L]]
+  }
   ins_locus = .carrier_insertion_sites(data$insertion_sites, carrier_ins_len,
-                                       anchor, tol_pos)
+                                       carrier_anchors, anchor, tol_pos)
   ins_locus = ins_locus[ins_locus$ins_offset <= mid_width, , drop = FALSE]
   ins_locus = merge(ins_locus, lane_map, by = "read_name")
   ins_locus$stitch_x = anchor + ins_locus$ins_offset - 1L

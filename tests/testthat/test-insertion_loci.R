@@ -370,6 +370,59 @@ test_that("a read clipped to the region edge can still be a non-carrier", {
   expect_equal(loci$noncarriers[[1L]], "n1")
 })
 
+test_that("a chained locus selects by its carriers, not by the median anchor (B1)", {
+  # 300 bp carriers at 100, 109, 118, 127 chain into one locus (tol_pos 10)
+  # with median anchor 113. o1 has a 50 bp insertion at 100 (another allele),
+  # n1 spans the whole locus, n2 starts at 95 and n3 ends at 130.
+  rn    = c("c1", "c2", "c3", "c4", "o1", "n1", "n2", "n3")
+  reads = make_reads(rn, c(1L, 1L, 1L, 1L, 1L, 1L, 95L, 1L),
+                     c(400L, 400L, 400L, 400L, 400L, 400L, 400L, 130L))
+  cf    = make_cf(c("c1", "c2", "c3", "c4", "o1"),
+                  c(100L, 109L, 118L, 127L, 100L), c(300L, 300L, 300L, 300L, 50L))
+  ins_sites = data.frame(
+    read_name  = c("c1", "c2", "c3", "c4", "o1"),
+    ref_anchor = c(100L, 109L, 118L, 127L, 100L),
+    query_pos  = 101L,
+    ins_offset = 1L,
+    ins_length = c(300L, 300L, 300L, 300L, 50L),
+    mod_prob   = c(0.1, 0.3, 0.5, 0.9, 0),
+    mod_code   = "m",
+    stringsAsFactors = FALSE
+  )
+  md  = make_test_md(reads, cf, ins_sites_df = ins_sites)
+  out = list_insertion_loci(md, tol_pos = 10L, min_reads = 2L)
+
+  expect_equal(nrow(out), 1L)
+  expect_equal(out$n_carriers, 4L)
+  expect_equal(out$anchor_pos, 113L)
+  expect_equal(out$anchor_min, 100L)
+  expect_equal(out$anchor_max, 127L)
+  expect_equal(out$carrier_anchors[[1L]],
+               c(c1 = 100L, c2 = 109L, c3 = 118L, c4 = 127L))
+  # All four carriers' calls (not only those within 10 bp of 113).
+  expect_equal(out$mean_ins_mod_prob, mean(c(0.1, 0.3, 0.5, 0.9)))
+  # o1's insertion lies inside the locus span (90..137): not a non-carrier.
+  # n2 and n3 do not reach 10 bp past the outermost carrier anchors.
+  expect_equal(out$noncarriers[[1L]], "n1")
+  expect_equal(out$n_noncarriers, 1L)
+})
+
+test_that("a carrier's calls come from its own insertion only (B1)", {
+  # c1 has two 300 bp insertions within tol_pos (at 100 and 104); its recorded
+  # insertion is the first one, so the calls of the second are not used.
+  reads = make_reads(c("c1", "c2"), 1L, 400L)
+  cf    = make_cf(c("c1", "c1", "c2"), c(100L, 104L, 102L), c(300L, 300L, 300L))
+  ins_sites = data.frame(
+    read_name = c("c1", "c1", "c2"), ref_anchor = c(100L, 104L, 102L),
+    query_pos = 1L, ins_offset = 1L, ins_length = 300L,
+    mod_prob = c(0.2, 1, 0.4), mod_code = "m", stringsAsFactors = FALSE
+  )
+  out = list_insertion_loci(make_test_md(reads, cf, ins_sites_df = ins_sites),
+                            min_reads = 2L)
+  expect_equal(out$carrier_anchors[[1L]], c(c1 = 100L, c2 = 102L))
+  expect_equal(out$mean_ins_mod_prob, mean(c(0.2, 0.4)))
+})
+
 test_that(".split_by_length() gives the same groups as the quadratic version (B4)", {
   # The implementation before 0.7.0, which recomputed the median every step.
   old_split = function(len, idx, tol) {
