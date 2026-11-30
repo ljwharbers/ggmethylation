@@ -328,7 +328,7 @@ test_that("every carrier of a chained locus has its inserted bases drawn (B1)", 
   md = chain_md()
   locus = list_insertion_loci(md, tol_pos = 10L, min_reads = 2L)
   expect_equal(locus$anchor_pos, 113L)
-  p = plot_insertion_locus(md, locus, show_smoothed = FALSE)
+  p = plot_insertion_locus(md, locus, flank = 100L, show_smoothed = FALSE)
   seg = layer_of(p, "GeomSegment")
   # Inserted base k of carrier k sits at A + k - 1, whatever the carrier's
   # own anchor; reference calls keep the locus-wide mapping (105 stays at 105,
@@ -342,9 +342,44 @@ test_that("every carrier of a chained locus has its inserted bases drawn (B1)", 
   # the old selection: calls within tol_pos of A only (carriers at 109, 118).
   old_row = locus[, setdiff(names(locus), c("carrier_anchors", "anchor_min",
                                             "anchor_max"))]
-  expect_silent(p_old <- plot_insertion_locus(md, old_row, show_smoothed = FALSE))
+  expect_silent(p_old <- plot_insertion_locus(md, old_row, flank = 100L,
+                                                  show_smoothed = FALSE))
   seg_old = layer_of(p_old, "GeomSegment")
   expect_setequal(unique(seg_old$x), c(105, 114, 115, 420))
+})
+
+# --- B3: the window stops at the region ---
+
+test_that("the window is clipped to the region of `data` (B3)", {
+  md = pil_md()
+  locus = pil_locus(md)
+  xr = function(q) ggplot2::ggplot_build(q)$layout$panel_params[[1L]]$x.range
+  # The default object's region (1-2000) holds the whole window: no message.
+  expect_no_message(plot_insertion_locus(md, locus))
+
+  # Region ends at 1100: reads (aligned 800-1200, `end` clipped to 1100) have
+  # calls only up to 1100, i.e. x = 1150 in the right flank.
+  md$region = GenomicRanges::GRanges("chr1", IRanges::IRanges(1L, 1100L))
+  md$reads$bam_end = 1200L
+  md$reads$end = 1100L
+  expect_message(p <- plot_insertion_locus(md, locus), "shortened.*chr1:800-1100")
+  expect_equal(xr(p[[1L]]), c(799.5, 1150.5))
+  expect_equal(xr(p[[2L]]), c(799.5, 1150.5))
+  polys = layer_of(p[[1L]], "GeomPolygon")
+  expect_equal(max(polys$x), 1150.5)
+  sm = layer_of(p[[2L]], "GeomLine")
+  expect_lte(max(sm$x), 1150.5)
+  # The right flank's axis breaks stay inside the shortened window.
+  br = ggplot2::ggplot_build(p[[2L]])$layout$panel_params[[1L]]$x$get_breaks()
+  expect_true(all(br[!is.na(br)] <= 1150.5))
+
+  # Clipped on the left: region starts at 950.
+  md = pil_md()
+  md$region = GenomicRanges::GRanges("chr1", IRanges::IRanges(950L, 2000L))
+  expect_message(p <- plot_insertion_locus(md, locus, show_smoothed = FALSE),
+                 "chr1:950-1199")
+  expect_equal(xr(p), c(949.5, 1249.5))
+  expect_equal(min(layer_of(p, "GeomPolygon")$x), 949.5)
 })
 
 test_that("list_insertion_loci() validates its arguments (I7)", {

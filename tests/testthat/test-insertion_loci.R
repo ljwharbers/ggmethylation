@@ -248,7 +248,7 @@ test_that("plot_insertion_locus() returns a ggplot object (show_smoothed = FALSE
   loci = ggmethylation::list_insertion_loci(md, min_reads = 2L)
   expect_equal(nrow(loci), 1L)
 
-  p = ggmethylation::plot_insertion_locus(md, loci[1L, ], show_smoothed = FALSE)
+  p = ggmethylation::plot_insertion_locus(md, loci[1L, ], flank = 90L, show_smoothed = FALSE)
   expect_true(inherits(p, c("gg", "patchwork")))
 })
 
@@ -268,7 +268,7 @@ test_that("plot_insertion_locus() returns patchwork when show_smoothed = TRUE", 
   md    = make_test_md(reads, cf, ins_sites_df = ins_sites)
 
   loci = ggmethylation::list_insertion_loci(md, min_reads = 2L)
-  p = ggmethylation::plot_insertion_locus(md, loci[1L, ], show_smoothed = TRUE)
+  p = ggmethylation::plot_insertion_locus(md, loci[1L, ], flank = 90L, show_smoothed = TRUE)
   expect_true(inherits(p, c("gg", "patchwork")))
 })
 
@@ -307,7 +307,7 @@ test_that("plot_insertion_locus() respects include_noncarriers = FALSE", {
   md    = make_test_md(reads, cf)
 
   loci = ggmethylation::list_insertion_loci(md, min_reads = 2L)
-  p = ggmethylation::plot_insertion_locus(md, loci[1L, ],
+  p = ggmethylation::plot_insertion_locus(md, loci[1L, ], flank = 90L,
                                             show_smoothed = FALSE,
                                             include_noncarriers = FALSE)
   expect_true(inherits(p, c("gg", "patchwork")))
@@ -345,7 +345,7 @@ test_that("plot_insertion_locus() uses the shared package colour palette", {
   md$sites = sites
 
   loci = ggmethylation::list_insertion_loci(md, min_reads = 2L)
-  p = ggmethylation::plot_insertion_locus(md, loci[1L, ], show_smoothed = TRUE)
+  p = ggmethylation::plot_insertion_locus(md, loci[1L, ], flank = 90L, show_smoothed = TRUE)
   expect_true(inherits(p, "patchwork"))
 
   # Read-panel carrier fill should be the Okabe-Ito blue, non-carrier neutral grey.
