@@ -48,7 +48,8 @@
 #' @param per_group_downsample Logical. When `TRUE` and grouping is active
 #'   (via `group_tag` or `snv`), the `max_reads` cap is applied
 #'   independently per group, and reads without a group (`NA`, e.g.
-#'   unphased reads) are **dropped**. When `FALSE` (default), one global cap
+#'   unphased reads) are **dropped** (with a warning and an empty object when
+#'   no read with a group is left). When `FALSE` (default), one global cap
 #'   is applied to all reads.
 #' @param min_mapq Integer. Minimum mapping quality (MAPQ) threshold
 #'   (default \code{0L}, no filtering). Reads with MAPQ below this value,
@@ -273,10 +274,16 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   }
 
   # --- 6. Downsample ---
-  reads = .with_seed(seed, .downsample_reads(
-    reads, max_reads, per_group = per_group_downsample && !is.null(group_tag)
-  ))
+  per_group = per_group_downsample && !is.null(group_tag)
+  reads = .with_seed(seed, .downsample_reads(reads, max_reads, per_group = per_group))
   rownames(reads) = NULL
+  if (nrow(reads) == 0L) {
+    # Only per-group downsampling can empty the table: it drops reads
+    # without a group.
+    warning("No reads with a group remain for `per_group_downsample = TRUE`, ",
+            "which drops reads without a group.", call. = FALSE)
+    return(empty_methylation_data(gr, mod_code, result_tag, snv$position))
+  }
 
   # --- 7. Parse MM/ML tags and CIGARs ---
   parsed = .parse_read_mods(bam_data, reads, mod_code)

@@ -4,6 +4,10 @@ read_all = function(...) {
   suppressWarnings(read_methylation(fixture_bam(), "chr1:1000-7000", ...))
 }
 
+read_all_region = function(region, ...) {
+  suppressWarnings(read_methylation(fixture_bam(), region, ...))
+}
+
 test_that("strand_filter keeps only the requested strand", {
   both = read_all(max_reads = Inf)
   plus = read_all(max_reads = Inf, strand_filter = "+")
@@ -51,6 +55,25 @@ test_that("per_group_downsample caps every group and drops ungrouped reads", {
   # Without it the cap is global, over all reads including ungrouped ones.
   global = read_all(group_tag = "HP", max_reads = 5, seed = 1)
   expect_equal(nrow(global$reads), 5L)
+})
+
+test_that("per_group_downsample warns when no read with a group is left", {
+  # chr1:320-360 holds read036 (HP 1, minus strand) and read063 (no HP, plus
+  # strand): the strand filter leaves only the unphased read, which
+  # per-group downsampling drops.
+  expect_warning(
+    md <- read_methylation(fixture_bam(), "chr1:320-360", group_tag = "HP",
+                           strand_filter = "+", per_group_downsample = TRUE),
+    "No reads with a group remain for `per_group_downsample = TRUE`"
+  )
+  expect_s3_class(md, "methylation_data")
+  expect_equal(nrow(md$reads), 0L)
+  expect_equal(nrow(md$sites), 0L)
+  expect_identical(md$group_tag, "HP")
+  expect_true("group" %in% names(md$reads))
+  # The same filter without per-group downsampling keeps the unphased read.
+  expect_equal(nrow(read_all_region("chr1:320-360", group_tag = "HP",
+                                    strand_filter = "+")$reads), 1L)
 })
 
 test_that("a max_reads beyond the integer range means no cap", {
