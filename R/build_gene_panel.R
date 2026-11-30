@@ -247,9 +247,11 @@ build_gene_panel = function(annotations, region_start, region_end,
     # Non-coding transcripts (e.g. lncRNAs, many LOC* entries, miRNAs): they
     # have exons but no CDS / UTR rows, so they would otherwise render as a
     # bare intron line. Draw uniform full-height exon boxes for them, matching
-    # IGV's convention for non-coding RNAs.
+    # IGV's convention for non-coding RNAs. Decided on the unclipped CDS
+    # table: a coding transcript whose CDS lies outside the view is still
+    # coding, and its visible UTR keeps the UTR height.
     noncoding_exons = exons_joined[
-      !exons_joined$tx_id %in% cds_joined$tx_id, , drop = FALSE
+      !exons_joined$tx_id %in% annotations$cds$tx_id, , drop = FALSE
     ]
     if (nrow(noncoding_exons) > 0L) {
       p = p + ggplot2::geom_rect(
