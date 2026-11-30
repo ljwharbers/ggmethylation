@@ -10,7 +10,9 @@
 #'   (the `$reads` element of a `methylation_data` object).
 #' @param sv_df Data.frame with columns `position` (int), `end` (int), `type`
 #'   (chr: `"DEL"`, `"DUP"`, or `"INV"`). Only the SV rows from
-#'   `variant_data$variants`. May be `NULL` or zero-row.
+#'   `variant_data$variants`. May be `NULL` or zero-row. `position` is the VCF
+#'   `POS` (the padding base before the event), so the bar covers
+#'   `position + 1` to `end`.
 #' @param region_start Integer. Left boundary of the visible plot window.
 #' @param region_end Integer. Right boundary of the visible plot window.
 #'
@@ -25,10 +27,13 @@ build_sv_layer = function(reads, sv_df, region_start, region_end) {
 
   # --- Pair reads with SVs: one segment per overlapping (SV, read) ---
   # SV-major order; each SV is clipped to the plot window, then to the read.
+  # As in the VCF, `position` (POS) is the padding base before the event and
+  # `end` its last base, so the event spans position + 1 .. end.
+  sv_start = sv_df$position + 1L
   r_start = reads$start
   r_end   = reads$end
   pairs = lapply(seq_len(nrow(sv_df)), function(v) {
-    sv_pos     = sv_df$position[v]
+    sv_pos     = sv_start[v]
     sv_end     = sv_df$end[v]
     span_left  = max(sv_pos, region_start)
     span_right = min(sv_end, region_end)
@@ -55,7 +60,7 @@ build_sv_layer = function(reads, sv_df, region_start, region_end) {
     seg_left      = pick("seg_left"),
     seg_right     = pick("seg_right"),
     type          = sv_df$type[vi],
-    clipped_left  = sv_df$position[vi] < region_start,
+    clipped_left  = sv_start[vi] < region_start,
     clipped_right = sv_df$end[vi] > region_end,
     stringsAsFactors = FALSE
   )

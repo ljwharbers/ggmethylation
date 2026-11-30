@@ -8,6 +8,12 @@
   chm13 = "https://hgdownload.soe.ucsc.edu/goldenPath/hs1/bigZips/genes/hs1.ncbiRefSeq.gtf.gz"
 )
 
+# Internal helper: download `url` to `destfile`; returns download.file()'s
+# status (0 on success). A function so that tests can mock it.
+.download_file = function(url, destfile) {
+  utils::download.file(url, destfile = destfile, mode = "wb", quiet = FALSE)
+}
+
 # Internal helper: resolve local path for a genome GTF, downloading and caching if needed.
 # Returns the path to the (possibly gzipped) GTF file.
 .fetch_genome_gtf = function(genome) {
@@ -37,8 +43,17 @@
       "  -> ", dest, "\n",
       "  (Set options(ggmethylation.cache_dir = '/your/path') to change location.)"
     )
-    tryCatch(
-      utils::download.file(url, destfile = dest, mode = "wb", quiet = FALSE),
+    # Download to a partial file and move it into place only when complete,
+    # so an interrupted or timed-out download is never taken for the cache.
+    # The default 60 s timeout is too short for a 50-150 MB file.
+    part = paste0(dest, ".part")
+    old_opts = options(timeout = max(3600, getOption("timeout", 60)))
+    on.exit({
+      options(old_opts)
+      if (file.exists(part)) unlink(part)
+    }, add = TRUE)
+    status = tryCatch(
+      .download_file(url, part),
       error = function(e) {
         stop(
           "Failed to download GTF for genome '", genome, "':\n  ", conditionMessage(e),
@@ -47,6 +62,14 @@
         )
       }
     )
+    if (!identical(as.integer(status), 0L) || !file.exists(part) ||
+        !file.rename(part, dest)) {
+      stop(
+        "Failed to download GTF for genome '", genome, "' to '", dest, "'.",
+        "\nCheck your internet connection or supply a local `gtf` path instead.",
+        call. = FALSE
+      )
+    }
   } else {
     message("Using cached GTF for '", genome, "': ", dest)
   }
@@ -117,7 +140,7 @@
     )
   }
 
-  key = normalizePath(gtf, mustWork = TRUE)
+  key = if (.is_url(gtf)) gtf else normalizePath(gtf, mustWork = TRUE)
 
   if (exists(key, envir = .annotation_cache, inherits = FALSE)) {
     message("Using cached TxDb for: ", key)
@@ -136,12 +159,61 @@
 # tests can mock it.
 .has_annotationdbi = function() requireNamespace("AnnotationDbi", quietly = TRUE)
 
+# Internal helper: gene names for the transcripts `tx_name` of a GFF3 import.
+# A transcript is a feature (mRNA, transcript, lnc_RNA, ...) that exons point
+# to with `Parent`. makeTxDbFromGRanges() names it by its `transcript_id`,
+# `Name` or `ID` attribute, depending on which the file has; all three are
+# tried. Its gene is its own (first) `Parent`, named by that feature's `Name`
+# (Ensembl, RefSeq), `gene` (RefSeq) or `gene_name` (GENCODE) attribute, then
+# by the transcript's own `gene`/`gene_name`, then by the gene's `ID`; a
+# transcript that cannot be placed keeps its own name.
+.gff3_gene_names = function(tx_name, gr) {
+  meta = GenomicRanges::mcols(gr)
+  attr_col = function(col) {
+    if (is.null(meta[[col]])) rep(NA_character_, length(gr)) else as.character(meta[[col]])
+  }
+  ids       = attr_col("ID")
+  nm        = attr_col("Name")
+  gene      = attr_col("gene")
+  gene_nm   = attr_col("gene_name")
+  tx_id_att = attr_col("transcript_id")
+  # First Parent of each row (vectorised: GFF3 files have millions of rows)
+  parents = meta$Parent
+  n_par   = lengths(parents)
+  flat    = as.character(unlist(parents, use.names = FALSE))
+  parent1 = rep(NA_character_, length(gr))
+  parent1[n_par > 0L] = flat[(cumsum(n_par) - n_par + 1L)[n_par > 0L]]
+
+  # Transcript rows: features that are a parent of an exon (any of its parents)
+  exon_parents = flat[rep(meta$type == "exon", n_par)]
+  tx_rows = which(!is.na(ids) & ids %in% exon_parents)
+  idx = rep(NA_integer_, length(tx_name))
+  for (key in list(tx_id_att, nm, ids)) {
+    hit = tx_rows[match(tx_name, key[tx_rows])]
+    idx[is.na(idx)] = hit[is.na(idx)]
+  }
+
+  gene_row  = match(parent1[idx], ids)
+  gene_name = rep(NA_character_, length(tx_name))
+  for (cand in list(nm[gene_row], gene[gene_row], gene_nm[gene_row],
+                    gene[idx], gene_nm[idx], ids[gene_row], tx_name)) {
+    gene_name[is.na(gene_name)] = cand[is.na(gene_name)]
+  }
+  gene_name
+}
+
 # Internal helper: resolve gene names for transcripts.
-# Uses GTF gene_name attribute when available, falls back to AnnotationDbi lookup,
-# then to tx_name.
+# A GTF gives its gene_name attribute (falling back to gene_id), a GFF3 the
+# name of the parent gene feature (.gff3_gene_names()), and a TxDb its gene
+# IDs (through AnnotationDbi, when installed); otherwise the transcript name.
 .resolve_gene_names = function(txs, txdb, gtf_granges = NULL) {
   if (!is.null(gtf_granges)) {
     tx_name = as.character(txs$tx_name)
+    # GFF3 (ID/Parent attributes, which a GTF import never has): genes are
+    # the parents of the transcripts, whatever other attributes the file has
+    if (!is.null(gtf_granges$ID) && !is.null(gtf_granges$Parent)) {
+      return(.gff3_gene_names(tx_name, gtf_granges))
+    }
     if (is.null(gtf_granges$transcript_id)) return(tx_name)
     # Match on transcript_id: in the transcript rows, or, for GTFs without
     # them (e.g. UCSC Table Browser exports: exon/CDS rows only), in any row
@@ -183,29 +255,11 @@
 
   if (!is.null(gene_map) && "GENEID" %in% names(gene_map) &&
       any(!is.na(gene_map$GENEID))) {
+    # A TxDb has no SYMBOL column, so these are gene IDs (e.g. Entrez IDs
+    # for the UCSC knownGene TxDb packages)
     idx = match(as.character(txs$tx_name), gene_map$TXNAME)
     mapped_gene = gene_map$GENEID[idx]
-    candidate = ifelse(is.na(mapped_gene), as.character(txs$tx_name), mapped_gene)
-
-    # If results look like Entrez IDs (all non-NA values are numeric), try mapIds for SYMBOL
-    non_na = candidate[!is.na(mapped_gene)]
-    if (length(non_na) > 0L && all(grepl("^[0-9]+$", non_na))) {
-      symbol_map = tryCatch(
-        AnnotationDbi::mapIds(
-          txdb,
-          keys    = as.character(txs$tx_name),
-          keytype = "TXNAME",
-          column  = "SYMBOL"
-        ),
-        error = function(e) NULL
-      )
-      if (!is.null(symbol_map) && any(!is.na(symbol_map))) {
-        sym_idx = match(as.character(txs$tx_name), names(symbol_map))
-        sym_vals = symbol_map[sym_idx]
-        candidate = ifelse(is.na(sym_vals) | sym_vals == "", candidate, sym_vals)
-      }
-    }
-    gene_name_vec = candidate
+    gene_name_vec = ifelse(is.na(mapped_gene), as.character(txs$tx_name), mapped_gene)
   }
 
   gene_name_vec
@@ -282,7 +336,16 @@ clear_annotation_cache = function() {
 #' Extracts transcript and exon models overlapping a given genomic region from
 #' a UCSC genome shorthand, a local GTF/GFF file, or a pre-built `TxDb` object.
 #' The result is used as the `annotations` argument to [plot_methylation()] to
-#' add a gene track with canonical gene symbols.
+#' add a gene track.
+#'
+#' Genes are labelled by the names the source carries: a GTF (and so the
+#' `genome` shorthand) gives its `gene_name` attribute (falling back to
+#' `gene_id`); a GFF3 gives the `Name` (Ensembl, RefSeq), `gene` (RefSeq) or
+#' `gene_name` (GENCODE) attribute of each transcript's parent gene (falling
+#' back to the gene's `ID`); a
+#' `TxDb` gives its gene IDs (e.g. Entrez IDs for the UCSC `knownGene`
+#' packages), because a `TxDb` holds no gene symbols. Use a GTF or GFF3 when
+#' the track should show gene symbols.
 #'
 #' The recommended approach is to use the `genome` shorthand (`"hg38"` or
 #' `"chm13"`), which automatically downloads the UCSC ncbiRefSeq GTF on first
@@ -302,19 +365,21 @@ clear_annotation_cache = function() {
 #'   Exactly one of `genome`, `gtf`, or `txdb` must be provided.
 #' @param txdb A `TxDb` object (from the `GenomicFeatures` package), or `NULL`.
 #'   Exactly one of `genome`, `gtf`, or `txdb` must be provided.
-#' @param gtf Character. Path to a local GTF or GFF annotation file, or `NULL`.
-#'   Exactly one of `genome`, `gtf`, or `txdb` must be provided.
+#' @param gtf Character. Path to an existing local GTF or GFF annotation file,
+#'   or its URL, or `NULL`. Exactly one of `genome`, `gtf`, or `txdb` must be
+#'   provided.
 #' @param region Character. Genomic region string in the format
 #'   `"chr:start-end"` (e.g., `"chr1:1000000-2000000"`). The same format
-#'   accepted by [read_methylation()].
+#'   accepted by [read_methylation()]. It is checked before any annotation
+#'   is downloaded or imported.
 #'   If the region's chromosome is not among the annotation's sequences
 #'   (e.g. `"chr1"` vs `"1"`), a warning is issued and an empty
 #'   `gene_annotations` object is returned.
 #' @param collapse_transcripts Logical. When `TRUE` (default), only one
 #'   canonical transcript per gene is retained (longest CDS, or longest span
-#'   if no CDS data are available). For a `txdb`, genes are identified
-#'   through `AnnotationDbi` (Suggests); without it every transcript is
-#'   named, and kept, as its own gene.
+#'   if no CDS data are available). For a `txdb`, genes are identified by
+#'   their gene ID through `AnnotationDbi` (Suggests); without it every
+#'   transcript is named, and kept, as its own gene.
 #'
 #' @return A `gene_annotations` S3 object (a list) with elements:
 #'   \describe{
@@ -365,7 +430,7 @@ clear_annotation_cache = function() {
 #' # Change the cache directory (e.g. to scratch on HPC)
 #' options(ggmethylation.cache_dir = "/scratch/myproject/gtf_cache")
 #'
-#' # From a pre-built TxDb package
+#' # From a pre-built TxDb package (genes are labelled with Entrez IDs)
 #' library(TxDb.Hsapiens.UCSC.hg38.knownGene)
 #' ann = read_annotations(txdb = TxDb.Hsapiens.UCSC.hg38.knownGene,
 #'                        region = "chr1:1000000-2000000")
@@ -388,6 +453,27 @@ read_annotations = function(genome = NULL, txdb = NULL, gtf = NULL, region,
   if (n_sources == 0L) {
     stop("One of `genome`, `txdb`, or `gtf` must be provided.", call. = FALSE)
   }
+  if (has_genome) {
+    .check_string(genome, "genome")
+    if (!genome %in% names(.genome_gtf_urls)) {
+      stop(sprintf("`genome` must be one of %s, not \"%s\".",
+                   paste0("\"", names(.genome_gtf_urls), "\"", collapse = ", "),
+                   genome), call. = FALSE)
+    }
+  }
+  if (has_gtf) {
+    .check_string(gtf, "gtf")
+    if (!.is_url(gtf) && !file.exists(gtf)) {
+      stop("`gtf` file not found: '", gtf, "'.", call. = FALSE)
+    }
+  }
+  if (has_txdb && !inherits(txdb, "TxDb")) {
+    stop("`txdb` must be a TxDb object (from GenomicFeatures or a TxDb package).",
+         call. = FALSE)
+  }
+
+  # Parse the region before any download or import, so a typo fails fast
+  region_gr = region_to_granges(region)
 
   # Resolve genome shorthand to a local (cached) GTF path
   if (has_genome) {
@@ -412,18 +498,13 @@ read_annotations = function(genome = NULL, txdb = NULL, gtf = NULL, region,
     gtf_granges = result$granges
   }
 
-  # --- 4. Parse region and check its chromosome against the annotation ---
-  region_gr = region_to_granges(region)
+  # --- 4. Check the region's chromosome against the annotation ---
   chrom     = as.character(GenomicRanges::seqnames(region_gr))
   txdb_seqs = as.character(GenomicRanges::seqnames(GenomicRanges::seqinfo(txdb)))
   if (!chrom %in% txdb_seqs) {
-    shown = paste(utils::head(txdb_seqs, 10L), collapse = ", ")
-    if (length(txdb_seqs) > 10L) {
-      shown = paste0(shown, ", ... (", length(txdb_seqs), " total)")
-    }
     warning(
       "Chromosome '", chrom, "' of `region` is not among the annotation's ",
-      "sequences (", shown, "); returning no genes. ",
+      "sequences (", .format_contigs(txdb_seqs), "); returning no genes. ",
       "Check the chromosome naming (e.g. 'chr1' vs '1').",
       call. = FALSE
     )
@@ -515,7 +596,7 @@ read_annotations = function(genome = NULL, txdb = NULL, gtf = NULL, region,
     tx_id     = as.integer(txs$tx_id),
     tx_name   = as.character(txs$tx_name),
     gene_name = gene_name_vec,
-    strand    = as.character(BiocGenerics::strand(txs)),
+    strand    = as.character(GenomicRanges::strand(txs)),
     tx_start  = GenomicRanges::start(txs),
     tx_end    = GenomicRanges::end(txs),
     stringsAsFactors = FALSE

@@ -55,8 +55,8 @@ test_that("gene panel clips (not drops) features overhanging the region", {
 test_that("strand arrows near the region edge are drawn and kept inside it", {
   # Exons 4000-6699 and 6990-9000 (clipped to 6990-7000): the intron is
   # 6700..6989, its arrow starts at the midpoint 6844.5 and is
-  # max(200, 289 * 0.05) = 200 bp long, i.e. would end at 7044.5. It must be
-  # drawn, with its end clamped to the region end 7000.
+  # min(0.03 * 6000, 0.4 * 289) = 115.6 bp long, so it ends at 6960.1: inside
+  # the intron and the region.
   ann = .ann_overhang()
   ann$transcripts$tx_start = 4000L
   ann$transcripts$tx_end   = 9000L
@@ -68,7 +68,7 @@ test_that("strand arrows near the region edge are drawn and kept inside it", {
   arrows = do.call(rbind, lapply(segs, function(d) d[, c("x", "xend")]))
   arrows = arrows[arrows$x == 6844.5, , drop = FALSE]
   expect_equal(nrow(arrows), 1L)
-  expect_equal(arrows$xend, 7000)
+  expect_equal(arrows$xend, 6960.1)
 })
 
 test_that("empty gene panel uses the same x range as the other panels", {
