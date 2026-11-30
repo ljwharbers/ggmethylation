@@ -1,0 +1,227 @@
+# Checks on every pull request and every push to main, next to R-CMD-check.
+# Each check is its own job, so a failure names its cause. Nothing here needs
+# a secret (GITHUB_TOKEN is read-only and only spares pak the API rate limit),
+# so the checks also run for pull requests from forks.
+#
+#   Integration tests        tests/testthat/test-integration.R on the shipped
+#                            synthetic modBAM; a skipped test fails the job
+#   Docs current             man/ and NAMESPACE match the roxygen comments
+#                            (roxygen2 pinned to RoxygenNote in DESCRIPTION)
+#   House rules              `=` assignment; no non-ASCII string literal in R/
+#   Fixture copies           tests/testthat/fixtures/ == inst/extdata/
+#   Review figures           tools/render_review_figures.R, uploaded as the
+#                            `review-figures` artifact
+#   Coverage                 covr, in the job summary; never fails
+#
+# Every job's commands also run locally; see the scripts in tools/.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+name: PR checks
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its running checks; every push to main
+# gets a group of its own, so those runs always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+  R_KEEP_PKG_SOURCE: yes
+
+jobs:
+  integration:
+    name: Integration tests (synthetic BAM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          extra-packages: any::testthat
+
+      - name: Run test-integration.R (fails on any skip)
+        run: |
+          export GGMETHYLATION_TEST_BAM="$GITHUB_WORKSPACE/inst/extdata/synthetic.bam"
+          export GGMETHYLATION_TEST_REGION="chr1:1000-7000"
+          Rscript tools/run_integration_tests.R
+
+  docs:
+    name: Docs current (man/, NAMESPACE)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read RoxygenNote from DESCRIPTION
+        id: roxygen
+        run: |
+          version=$(sed -n 's/^RoxygenNote:[[:space:]]*//p' DESCRIPTION | tr -d '[:space:]')
+          if [ -z "$version" ]; then
+            echo "::error file=DESCRIPTION::No RoxygenNote field in DESCRIPTION."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          dependencies: '"hard"'
+          extra-packages: roxygen2@${{ steps.roxygen.outputs.version }}
+
+      - name: Regenerate man/ and NAMESPACE
+        run: Rscript -e 'roxygen2::roxygenise()'
+
+      - name: Fail if man/ or NAMESPACE changed
+        env:
+          ROXYGEN_VERSION: ${{ steps.roxygen.outputs.version }}
+        run: |
+          changes=$(git status --porcelain -- man NAMESPACE)
+          if [ -n "$changes" ]; then
+            echo "::error title=man/ or NAMESPACE out of date::Run devtools::document() with roxygen2 $ROXYGEN_VERSION and commit man/ and NAMESPACE."
+            echo "Files that differ from the roxygen comments:"
+            echo "$changes"
+            git add -N man NAMESPACE
+            git --no-pager diff -- man NAMESPACE
+            exit 1
+          fi
+          echo "man/ and NAMESPACE are current (roxygen2 $ROXYGEN_VERSION)."
+
+  house-rules:
+    name: House rules (= assignment, ASCII strings)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          use-public-rspm: true
+
+      - name: Assignment is = (R/ and tests/)
+        run: Rscript tools/check_assignment.R R tests
+
+      - name: No non-ASCII characters in string literals (R/)
+        if: always()
+        run: Rscript tools/check_ascii_strings.R R
+
+  fixtures:
+    name: Fixture copies identical
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare tests/testthat/fixtures/ with inst/extdata/
+        run: |
+          status=0
+          for f in tests/testthat/fixtures/*; do
+            name=$(basename "$f")
+            copy="inst/extdata/$name"
+            if [ ! -f "$copy" ]; then
+              echo "::error file=$f::$name is missing from inst/extdata/ (both fixture copies must match)."
+              status=1
+            elif ! cmp -s "$f" "$copy"; then
+              echo "::error file=$copy::$name differs between tests/testthat/fixtures/ and inst/extdata/."
+              status=1
+            else
+              echo "identical: $name"
+            fi
+          done
+          exit $status
+
+  figures:
+    name: Review figures
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FIG_DIR: review-figures
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          extra-packages: any::pkgload
+
+      - name: Render figures from the synthetic fixture
+        run: Rscript tools/render_review_figures.R "$FIG_DIR"
+
+      - name: Upload figures
+        id: upload
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-figures
+          path: ${{ env.FIG_DIR }}
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: List figures in the job summary
+        if: always()
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          {
+            echo "## Review figures"
+            echo
+            if [ -n "$ARTIFACT_URL" ]; then
+              echo "Download: [review-figures]($ARTIFACT_URL) (kept 14 days)."
+            fi
+            echo
+            if [ -f "$FIG_DIR/figures.tsv" ]; then
+              echo "| File | Status | Warnings |"
+              echo "|---|---|---|"
+              tail -n +2 "$FIG_DIR/figures.tsv" |
+                awk -F'\t' '{ printf "| `%s` | %s | %s |\n", $1, $2, $3 }'
+            else
+              echo "No figure list was written: the script stopped early, see the job log."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  coverage:
+    name: Coverage (informational)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          extra-packages: any::covr
+
+      - name: Coverage per file
+        run: Rscript tools/coverage_summary.R
