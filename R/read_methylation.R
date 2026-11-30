@@ -80,11 +80,31 @@
 #'     \item{reads}{Data.frame with one row per read and columns `read_name`,
 #'       `start`, `end`, `bam_pos` (alignment start, equal to the BAM POS
 #'       field), `bam_end` (alignment end: last reference base covered by the
-#'       CIGAR), `strand`, `is_supplementary` (logical), `sa_chrom` (chr or
-#'       NA), `sa_pos` (int or NA), `clip_side` (chr: `"left"`, `"right"`,
-#'       `"both"`, or NA), and optionally `group`. `start` and `end` are
-#'       clipped to the queried region; `bam_pos` and `bam_end` keep the full
-#'       alignment span, which may extend beyond it.}
+#'       CIGAR), `strand`, `is_supplementary` (logical), `sa_chrom` and
+#'       `sa_pos` (the first entry of the SA tag: chr and int, NA without
+#'       one), `clip_side` (chr: `"left"`, `"right"`, `"both"`, or NA: which
+#'       ends of the CIGAR are soft or hard clipped), `sa_side` (chr:
+#'       `"left"`, `"right"`, `"both"`, or NA: the reference flank(s) where a
+#'       supplementary partner joins this alignment), `sa_chrom_left` /
+#'       `sa_pos_left` and `sa_chrom_right` / `sa_pos_right` (the partner on
+#'       each flank, NA when that flank has none), and optionally `group`.
+#'       `start` and `end` are clipped to the queried region; `bam_pos` and
+#'       `bam_end` keep the full alignment span, which may extend beyond it.
+#'       `clip_side` is not where a partner is: adapter and quality trimming
+#'       clip both ends of most long reads. `sa_side` places the alignment
+#'       and each SA entry on the read as sequenced (hard clips included):
+#'       a partner downstream in the read joins at the read's 3' end, the
+#'       right flank on the plus strand and the left flank on the minus
+#'       strand. When only one end is clipped, that end is the side. A
+#'       partner that cannot be placed (on an unclipped alignment, or, with
+#'       both ends clipped, an SA entry that contains or is contained in
+#'       this alignment in the read, or whose CIGAR gives another read
+#'       length) has no side; a partner that only partly overlaps this
+#'       alignment at the junction, as chimeric alignments often do, is
+#'       placed as usual. A partner without a side still
+#'       counts for `sa_chrom` / `sa_pos` when it is the first entry. With
+#'       several partners on one flank, the one nearest in the read is
+#'       recorded.}
 #'     \item{sites}{Data.frame with one row per read per modification call
 #'       and columns `position`, `mod_prob`, `read_name`, `mod_code`, and
 #'       optionally `group`.}
@@ -404,8 +424,8 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
 }
 
 # Build the per-read table from a scanBam() result: coordinates, strand,
-# supplementary flag, first SA partner and clip side, plus `.idx` (row index
-# into `bam_data`).
+# supplementary flag, first SA partner, clip side and the SA partner per
+# flank (.sa_columns()), plus `.idx` (row index into `bam_data`).
 .bam_reads = function(bam_data) {
   reads = data.frame(
     read_name = bam_data$qname,
@@ -418,20 +438,15 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   )
   reads$is_supplementary = bitwAnd(bam_data$flag, 0x800L) > 0L
 
-  sa_tags = bam_data$tag[["SA"]]
-  if (!is.null(sa_tags)) {
-    sa_parsed = lapply(sa_tags, parse_sa_tag)
-    reads$sa_chrom = vapply(sa_parsed, function(x) {
-      if (nrow(x) == 0L) NA_character_ else x$rname[1L]
-    }, character(1L))
-    reads$sa_pos = vapply(sa_parsed, function(x) {
-      if (nrow(x) == 0L) NA_integer_ else x$pos[1L]
-    }, integer(1L))
-  } else {
-    reads$sa_chrom = NA_character_
-    reads$sa_pos   = NA_integer_
-  }
+  # SA partners: the first one (`sa_chrom`, `sa_pos`), then `clip_side` (raw
+  # clipping, kept as is) and the flank(s) where a partner actually joins.
+  sa = .sa_columns(bam_data$cigar, reads$strand, bam_data$tag[["SA"]])
+  reads$sa_chrom  = sa$sa_chrom
+  reads$sa_pos    = sa$sa_pos
   reads$clip_side = detect_clip_side(bam_data$cigar)
+  sa_flanks = c("sa_side", "sa_chrom_left", "sa_pos_left",
+                "sa_chrom_right", "sa_pos_right")
+  reads[sa_flanks] = sa[sa_flanks]
 
   # When a primary and its supplementary alignment(s) both fall in the region
   # the qname repeats: the primary keeps its name, supplementary copies become
@@ -618,6 +633,11 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
     sa_chrom         = character(0L),
     sa_pos           = integer(0L),
     clip_side        = character(0L),
+    sa_side          = character(0L),
+    sa_chrom_left    = character(0L),
+    sa_pos_left      = integer(0L),
+    sa_chrom_right   = character(0L),
+    sa_pos_right     = integer(0L),
     stringsAsFactors = FALSE
   )
 }

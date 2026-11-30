@@ -95,11 +95,31 @@ A \code{methylation_data} object (S3 list) with elements:
 \item{reads}{Data.frame with one row per read and columns \code{read_name},
 \code{start}, \code{end}, \code{bam_pos} (alignment start, equal to the BAM POS
 field), \code{bam_end} (alignment end: last reference base covered by the
-CIGAR), \code{strand}, \code{is_supplementary} (logical), \code{sa_chrom} (chr or
-NA), \code{sa_pos} (int or NA), \code{clip_side} (chr: \code{"left"}, \code{"right"},
-\code{"both"}, or NA), and optionally \code{group}. \code{start} and \code{end} are
-clipped to the queried region; \code{bam_pos} and \code{bam_end} keep the full
-alignment span, which may extend beyond it.}
+CIGAR), \code{strand}, \code{is_supplementary} (logical), \code{sa_chrom} and
+\code{sa_pos} (the first entry of the SA tag: chr and int, NA without
+one), \code{clip_side} (chr: \code{"left"}, \code{"right"}, \code{"both"}, or NA: which
+ends of the CIGAR are soft or hard clipped), \code{sa_side} (chr:
+\code{"left"}, \code{"right"}, \code{"both"}, or NA: the reference flank(s) where a
+supplementary partner joins this alignment), \code{sa_chrom_left} /
+\code{sa_pos_left} and \code{sa_chrom_right} / \code{sa_pos_right} (the partner on
+each flank, NA when that flank has none), and optionally \code{group}.
+\code{start} and \code{end} are clipped to the queried region; \code{bam_pos} and
+\code{bam_end} keep the full alignment span, which may extend beyond it.
+\code{clip_side} is not where a partner is: adapter and quality trimming
+clip both ends of most long reads. \code{sa_side} places the alignment
+and each SA entry on the read as sequenced (hard clips included):
+a partner downstream in the read joins at the read's 3' end, the
+right flank on the plus strand and the left flank on the minus
+strand. When only one end is clipped, that end is the side. A
+partner that cannot be placed (on an unclipped alignment, or, with
+both ends clipped, an SA entry that contains or is contained in
+this alignment in the read, or whose CIGAR gives another read
+length) has no side; a partner that only partly overlaps this
+alignment at the junction, as chimeric alignments often do, is
+placed as usual. A partner without a side still
+counts for \code{sa_chrom} / \code{sa_pos} when it is the first entry. With
+several partners on one flank, the one nearest in the read is
+recorded.}
 \item{sites}{Data.frame with one row per read per modification call
 and columns \code{position}, \code{mod_prob}, \code{read_name}, \code{mod_code}, and
 optionally \code{group}.}

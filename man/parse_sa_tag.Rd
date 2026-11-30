@@ -18,6 +18,7 @@ A data.frame with columns \code{rname} (character), \code{pos} (integer),
 \description{
 Splits a semicolon-delimited SA tag string into a data.frame, one row per
 supplementary alignment entry.  The SA tag format is:
-\code{"rname,pos,strand,CIGAR,mapQ,NM;"} (trailing semicolon).
+\code{"rname,pos,strand,CIGAR,mapQ,NM;"} (trailing semicolon). Entries with
+fewer than six fields or a non-numeric position are skipped.
 }
 \keyword{internal}

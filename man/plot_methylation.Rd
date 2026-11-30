@@ -127,9 +127,15 @@ smaller than this threshold are hidden to reduce visual clutter from
 common small indels. Default \code{50}.}
 
 \item{show_supplementary}{Logical. When \code{TRUE} (default), reads with a
-supplementary alignment (SA BAM tag) get a small marker at each clipped
-end, filled by the chromosome of the SA partner. The marker is drawn
-outside the read bar, so no modification site is hidden.}
+supplementary alignment (SA BAM tag) get a small marker at the end where
+the partner joins the read (\verb{$reads$sa_side}, see \code{\link[=read_methylation]{read_methylation()}}),
+filled by the partner's chromosome. A read spanning two breakpoints gets
+one marker per flank, each filled by its own partner; with \code{variants},
+a marker whose partner matches a VCF breakend gets a border. A read
+clipped at both ends with one partner gets one marker. The marker is
+drawn outside the read bar, so no modification site is hidden. Objects
+without \code{sa_side} (built by hand, or by ggmethylation < 0.6.0) are
+marked at their clipped end(s) as before, from \code{clip_side}.}
 
 \item{show_ci}{Logical. When \code{TRUE} (default), a shaded ribbon showing the
 loess confidence interval (\code{lower}/\code{upper} from \code{\link[=smooth_methylation]{smooth_methylation()}})

@@ -13,14 +13,16 @@ Rows should already be sorted in the desired display order.}
 \item{gap}{Minimum gap in base pairs between reads on the same lane
 (default 10).}
 
-\item{clip_side}{Character vector (same length as \code{nrow(reads)}) indicating
-soft-clip status of each read: \code{"left"}, \code{"right"}, \code{"both"}, or \code{NA}.
-When non-NULL, adjacent clipped reads receive a wider gap so that
-supplementary-alignment indicators do not overlap. Default \code{NULL} (no
-clip-aware packing).}
+\item{clip_side}{Character vector (same length as \code{nrow(reads)}) naming
+the end(s) of each read that carry a supplementary-alignment marker:
+\code{"left"}, \code{"right"}, \code{"both"}, or \code{NA}. When non-NULL, a read whose left
+marker faces the previous read's end, or that follows a read with a right
+marker, gets the wider \code{clip_gap} so the markers do not overlap.
+\code{\link[=plot_methylation]{plot_methylation()}} passes \verb{$reads$sa_side}, not \verb{$reads$clip_side},
+which is \code{"both"} for most trimmed long reads and would widen every gap.
+Default \code{NULL} (no marker-aware packing).}
 
-\item{clip_gap}{Minimum gap in base pairs between reads when at least one
-side is clipped (default 100).}
+\item{clip_gap}{Minimum gap in base pairs next to a marker (default 100).}
 }
 \value{
 An integer vector of lane assignments (same length as

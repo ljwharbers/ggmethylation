@@ -102,10 +102,10 @@ meth
 plot_methylation(meth)
 ```
 
-Without grouping the smooth panel has one overall line. Soft-clipped reads
-with a supplementary alignment get a small marker at the clipped end,
-coloured by the chromosome of the SA partner, and reads with a large
-deletion are drawn with a gap.
+Without grouping the smooth panel has one overall line. Reads with a
+supplementary alignment get a small marker at the end where the SA partner
+joins the read (`$reads$sa_side`), coloured by the partner's chromosome, and
+reads with a large deletion are drawn with a gap.
 
 ## The methylation_data object
 
@@ -237,8 +237,8 @@ plot_methylation(merged)
   parallel lines, INV a purple dashed line), with chevrons where the span is
   cut at the region edge;
 - **BND**: a label `BND mate_chrom:mate_pos` at the bottom of the read panel,
-  plus a coloured border on the SA marker of reads whose supplementary
-  alignment matches the breakend mate within `bnd_match_tol` (only with
+  plus a coloured border on each SA marker whose supplementary partner
+  matches the breakend mate within `bnd_match_tol` (only with
   `show_supplementary = TRUE`, the default).
 
 Short insertions, deletions and MNVs, and symbolic types other than

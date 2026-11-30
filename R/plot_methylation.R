@@ -30,7 +30,7 @@
 # separator lane between groups). Adds `mean_mod_prob` and `lane` to
 # `data$reads`; returns list(data, separator_lanes).
 .prepare_reads = function(data, sites_agg, sort_by = NULL) {
-  reads = data$reads
+  reads = .with_sa_sides(data$reads)
   reads$mean_mod_prob = .read_mean_mod_prob(sites_agg, reads$read_name)
   reads$mean_mod_prob[is.na(reads$mean_mod_prob)] = 0
 
@@ -41,15 +41,17 @@
   reads = reads[do.call(order, lapply(sort_by, function(col) reads[[col]])), , drop = FALSE]
   rownames(reads) = NULL
 
+  # The wider packing gap keeps SA markers apart, so it follows the flanks
+  # that carry one (`sa_side`), not `clip_side` (both ends of most reads).
   separator_lanes = numeric(0)
   if (is.null(data$group_tag)) {
-    reads$lane = pack_reads(reads, clip_side = reads$clip_side)
+    reads$lane = pack_reads(reads, clip_side = reads$sa_side)
   } else {
     reads$lane = integer(nrow(reads))
     lane_offset = 0L
     for (grp in .ordered_plot_groups(reads$group)) {
       idx = which(.match_plot_group(reads$group, grp))
-      reads$lane[idx] = pack_reads(reads[idx, ], clip_side = reads$clip_side[idx]) + lane_offset
+      reads$lane[idx] = pack_reads(reads[idx, ], clip_side = reads$sa_side[idx]) + lane_offset
       lane_offset = max(reads$lane[idx]) + 2L
       separator_lanes = c(separator_lanes, lane_offset - 1L)
     }
@@ -165,9 +167,15 @@
 #'   smaller than this threshold are hidden to reduce visual clutter from
 #'   common small indels. Default `50`.
 #' @param show_supplementary Logical. When `TRUE` (default), reads with a
-#'   supplementary alignment (SA BAM tag) get a small marker at each clipped
-#'   end, filled by the chromosome of the SA partner. The marker is drawn
-#'   outside the read bar, so no modification site is hidden.
+#'   supplementary alignment (SA BAM tag) get a small marker at the end where
+#'   the partner joins the read (`$reads$sa_side`, see [read_methylation()]),
+#'   filled by the partner's chromosome. A read spanning two breakpoints gets
+#'   one marker per flank, each filled by its own partner; with `variants`,
+#'   a marker whose partner matches a VCF breakend gets a border. A read
+#'   clipped at both ends with one partner gets one marker. The marker is
+#'   drawn outside the read bar, so no modification site is hidden. Objects
+#'   without `sa_side` (built by hand, or by ggmethylation < 0.6.0) are
+#'   marked at their clipped end(s) as before, from `clip_side`.
 #' @param show_ci Logical. When `TRUE` (default), a shaded ribbon showing the
 #'   loess confidence interval (`lower`/`upper` from [smooth_methylation()])
 #'   is drawn behind each smooth line in the smooth panel. Has no effect when
@@ -330,7 +338,7 @@ plot_methylation = function(data, sort_by = NULL,
   legend_levels = list(
     group = names(resolved_colours),
     group_na = any(is.na(all_groups)),
-    sa = .group_levels(unlist(lapply(samples, function(s) s$reads$sa_chrom)))
+    sa = .group_levels(unlist(lapply(samples, function(s) .sa_marker_levels(s$reads))))
   )
   opts = list(smooth_span = smooth_span, min_indel_size = min_indel_size,
               show_cigar = show_cigar, show_ci = show_ci, binary = !is.null(call_threshold),
