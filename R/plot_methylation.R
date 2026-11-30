@@ -28,8 +28,12 @@
 
 # Sort reads and pack them into lanes (per group when grouped, with a blank
 # separator lane between groups). Adds `mean_mod_prob` and `lane` to
-# `data$reads`; returns list(data, separator_lanes).
-.prepare_reads = function(data, sites_agg, sort_by = NULL) {
+# `data$reads`; returns list(data, separator_lanes). `region_start` /
+# `region_end` are the read panel's x range (default: the object's region);
+# the packing gaps leave room for the arrowheads and SA markers drawn there.
+.prepare_reads = function(data, sites_agg, sort_by = NULL,
+                          region_start = GenomicRanges::start(data$region),
+                          region_end = GenomicRanges::end(data$region)) {
   reads = .with_sa_sides(data$reads)
   reads$mean_mod_prob = .read_mean_mod_prob(sites_agg, reads$read_name)
   reads$mean_mod_prob[is.na(reads$mean_mod_prob)] = 0
@@ -43,15 +47,21 @@
 
   # The wider packing gap keeps SA markers apart, so it follows the flanks
   # that carry one (`sa_side`), not `clip_side` (both ends of most reads).
+  # Both gaps grow with the arrowhead and marker widths of the read panel.
+  gaps = .packing_gaps(.read_mark_widths(region_start, region_end,
+                                         grouped = !is.null(data$group_tag)))
+  pack = function(r, sides) {
+    pack_reads(r, gap = gaps$gap, clip_side = sides, clip_gap = gaps$clip_gap)
+  }
   separator_lanes = numeric(0)
   if (is.null(data$group_tag)) {
-    reads$lane = pack_reads(reads, clip_side = reads$sa_side)
+    reads$lane = pack(reads, reads$sa_side)
   } else {
     reads$lane = integer(nrow(reads))
     lane_offset = 0L
     for (grp in .ordered_plot_groups(reads$group)) {
       idx = which(.match_plot_group(reads$group, grp))
-      reads$lane[idx] = pack_reads(reads[idx, ], clip_side = reads$sa_side[idx]) + lane_offset
+      reads$lane[idx] = pack(reads[idx, ], reads$sa_side[idx]) + lane_offset
       lane_offset = max(reads$lane[idx]) + 2L
       separator_lanes = c(separator_lanes, lane_offset - 1L)
     }
@@ -350,7 +360,8 @@ plot_methylation = function(data, sort_by = NULL,
   prepared = lapply(samples, function(s) {
     if (nrow(s$reads) == 0L) return(NULL)
     sites_agg = .sites_for_aggregation(s$sites, call_threshold, call_ambiguous)
-    c(.prepare_reads(s, sites_agg, sort_by), list(sites_agg = sites_agg))
+    c(.prepare_reads(s, sites_agg, sort_by, region_start, region_end),
+      list(sites_agg = sites_agg))
   })
 
   # --- 3. Read panel(s) ---

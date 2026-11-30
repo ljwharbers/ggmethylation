@@ -1,5 +1,24 @@
 # Internal function — not exported
 
+# Widths (bp) of what a read panel over region_start..region_end draws past a
+# read's ends: the strand arrowhead (`arrow`, 0.3% of the region) and the SA
+# marker (`sa_marker`, 1.5 arrowheads when the bars are grouped). The single
+# source for both the drawing (build_read_panel()) and the lane packing
+# (.prepare_reads(), via .packing_gaps()), so the two cannot drift apart.
+.read_mark_widths = function(region_start, region_end, grouped) {
+  arrow = (region_end - region_start) * 0.003
+  list(arrow = arrow, sa_marker = if (isTRUE(grouped)) arrow * 1.5 else arrow)
+}
+
+# Packing gaps for pack_reads() that leave room for those marks: at least an
+# arrowhead between reads in a lane, and a marker plus the next read's
+# arrowhead next to an SA marker. Never below the fixed 10 / 100 bp of small
+# regions.
+.packing_gaps = function(widths) {
+  list(gap = max(10, widths$arrow),
+       clip_gap = max(100, widths$sa_marker + widths$arrow))
+}
+
 # Split reads into non-deletion sub-segments for IGV-style gap display.
 # Returns a data.frame with the same columns as `reads` but potentially more
 # rows: each row is a contiguous non-deleted stretch of a read.
@@ -370,14 +389,15 @@ build_read_panel = function(data,
   sites_plot$end   = NULL
 
   # --- Arrow geometry parameters ---
-  arrow_w     = (region_end - region_start) * 0.003
+  grouped     = !is.null(data$group_tag)
+  widths      = .read_mark_widths(region_start, region_end, grouped)
+  arrow_w     = widths$arrow
   half_height = 0.35
 
   # Sites next to a clipped end are kept: the SA marker is drawn outward from
   # the read end (see .make_sa_overlay_polygons()), so it never covers them.
 
   # --- Read bars: filled by group, by strand, or a fixed grey ---
-  grouped  = !is.null(data$group_tag)
   fill_var = if (grouped) "group" else if (isTRUE(colour_strand)) "strand"
   read_polys = .make_read_polygons(reads_plot, arrow_w, half_height)
   bar_aes = list(x = quote(.data$x), y = quote(.data$y), group = quote(.data$polygon_id))
@@ -413,7 +433,7 @@ build_read_panel = function(data,
 
   if (isTRUE(show_supplementary)) {
     # A bar fill scale is already on the plot unless the bars are plain grey.
-    p = .add_sa_overlay(p, reads_plot, if (grouped) arrow_w * 1.5 else arrow_w,
+    p = .add_sa_overlay(p, reads_plot, widths$sa_marker,
                          half_height, variant_overlay,
                          needs_new_scale = !is.null(fill_var),
                          sa_levels = legend_levels$sa)
