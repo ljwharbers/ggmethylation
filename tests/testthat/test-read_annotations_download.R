@@ -66,13 +66,40 @@ test_that("a download that reports a non-zero status is not cached", {
 
 test_that("an unreadable genome cache file is removed with a clear error", {
   skip_if_not_installed("GenomicFeatures")
+  skip_if_not_installed("rtracklayer")
   bad = tempfile(fileext = ".gtf.gz")
   writeLines("not a gtf", bad)
   local_mocked_bindings(
     .fetch_genome_gtf = function(genome) bad,
-    .get_or_build_txdb = function(gtf) stop("truncated file")
+    .import_gtf = function(gtf) stop("truncated file")
   )
   expect_error(read_annotations(genome = "hg38", region = "chr1:1-100"),
                "could not be read and was removed")
   expect_false(file.exists(bad))
+})
+
+test_that("a failure after the import keeps the genome cache file", {
+  skip_if_not_installed("GenomicFeatures")
+  skip_if_not_installed("rtracklayer")
+  good = tempfile(fileext = ".gtf.gz")
+  writeLines("stands in for a valid cache file", good)
+  local_mocked_bindings(
+    .fetch_genome_gtf = function(genome) good,
+    .import_gtf = function(gtf) GenomicRanges::GRanges(),
+    # e.g. txdbmaker is not installed
+    .make_txdb_from_granges = function(gr) stop("package 'txdbmaker' is required")
+  )
+  expect_error(read_annotations(genome = "hg38", region = "chr1:1-100"),
+               "txdbmaker")
+  expect_true(file.exists(good))
+})
+
+test_that("a user-supplied GTF that cannot be imported is never removed", {
+  skip_if_not_installed("GenomicFeatures")
+  skip_if_not_installed("rtracklayer")
+  mine = tempfile(fileext = ".gtf")
+  writeLines("not a gtf", mine)
+  local_mocked_bindings(.import_gtf = function(gtf) stop("bad file"))
+  expect_error(read_annotations(gtf = mine, region = "chr1:1-100"), "bad file")
+  expect_true(file.exists(mine))
 })

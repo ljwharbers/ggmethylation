@@ -124,7 +124,7 @@
 }
 
 # Internal helper: return list(txdb, granges) for `gtf`, building and caching on first use.
-.get_or_build_txdb = function(gtf) {
+.get_or_build_txdb = function(gtf, from_cache = FALSE) {
   if (!requireNamespace("GenomicFeatures", quietly = TRUE)) {
     stop(
       "The 'GenomicFeatures' package is required but not installed. ",
@@ -148,12 +148,28 @@
   }
 
   message("Importing GTF/GFF file - this may take a moment for large files ...")
-  gr_gtf = rtracklayer::import(gtf)
+  gr_gtf = if (from_cache) {
+    # A genome cache file that cannot be imported (e.g. a download interrupted
+    # under an older version) is removed, so that the next call downloads it
+    # again instead of failing forever. Only the import itself counts: a
+    # missing package must not cost a valid cache file.
+    tryCatch(.import_gtf(gtf), error = function(e) {
+      unlink(gtf)
+      stop("The cached GTF for `genome` could not be read and was removed (",
+           gtf, "): ", conditionMessage(e),
+           "\nRun the call again to download it.", call. = FALSE)
+    })
+  } else {
+    .import_gtf(gtf)
+  }
   txdb   = .make_txdb_from_granges(gr_gtf)
   result = list(txdb = txdb, granges = gr_gtf)
   assign(key, result, envir = .annotation_cache)
   result
 }
+
+# Internal helper: import a GTF/GFF file. A function so that tests can mock it.
+.import_gtf = function(gtf) rtracklayer::import(gtf)
 
 # Internal helper: is AnnotationDbi (Suggests) available? A function so that
 # tests can mock it.
@@ -490,19 +506,7 @@ read_annotations = function(genome = NULL, txdb = NULL, gtf = NULL, region,
   # --- 3. Build TxDb from GTF if needed (cached) ---
   gtf_granges = NULL
   if (has_gtf) {
-    result = if (from_cache) {
-      # A genome cache file that cannot be imported (e.g. a download
-      # interrupted under an older version) is removed, so that the next call
-      # downloads it again instead of failing forever.
-      tryCatch(.get_or_build_txdb(gtf), error = function(e) {
-        unlink(gtf)
-        stop("The cached GTF for `genome` could not be read and was removed (",
-             gtf, "): ", conditionMessage(e),
-             "\nRun the call again to download it.", call. = FALSE)
-      })
-    } else {
-      .get_or_build_txdb(gtf)
-    }
+    result      = .get_or_build_txdb(gtf, from_cache = from_cache)
     txdb        = result$txdb
     gtf_granges = result$granges
   }
