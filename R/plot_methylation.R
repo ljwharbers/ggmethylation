@@ -28,8 +28,12 @@
 
 # Sort reads and pack them into lanes (per group when grouped, with a blank
 # separator lane between groups). Adds `mean_mod_prob` and `lane` to
-# `data$reads`; returns list(data, separator_lanes).
-.prepare_reads = function(data, sites_agg, sort_by = NULL) {
+# `data$reads`; returns list(data, separator_lanes). `region_start` /
+# `region_end` are the read panel's x range (default: the object's region);
+# the packing gaps leave room for the arrowheads and SA markers drawn there.
+.prepare_reads = function(data, sites_agg, sort_by = NULL,
+                          region_start = GenomicRanges::start(data$region),
+                          region_end = GenomicRanges::end(data$region)) {
   reads = .with_sa_sides(data$reads)
   reads$mean_mod_prob = .read_mean_mod_prob(sites_agg, reads$read_name)
   reads$mean_mod_prob[is.na(reads$mean_mod_prob)] = 0
@@ -43,15 +47,21 @@
 
   # The wider packing gap keeps SA markers apart, so it follows the flanks
   # that carry one (`sa_side`), not `clip_side` (both ends of most reads).
+  # Both gaps grow with the arrowhead and marker widths of the read panel.
+  gaps = .packing_gaps(.read_mark_widths(region_start, region_end,
+                                         grouped = !is.null(data$group_tag)))
+  pack = function(r, sides) {
+    pack_reads(r, gap = gaps$gap, clip_side = sides, clip_gap = gaps$clip_gap)
+  }
   separator_lanes = numeric(0)
   if (is.null(data$group_tag)) {
-    reads$lane = pack_reads(reads, clip_side = reads$sa_side)
+    reads$lane = pack(reads, reads$sa_side)
   } else {
     reads$lane = integer(nrow(reads))
     lane_offset = 0L
     for (grp in .ordered_plot_groups(reads$group)) {
       idx = which(.match_plot_group(reads$group, grp))
-      reads$lane[idx] = pack_reads(reads[idx, ], clip_side = reads$sa_side[idx]) + lane_offset
+      reads$lane[idx] = pack(reads[idx, ], reads$sa_side[idx]) + lane_offset
       lane_offset = max(reads$lane[idx]) + 2L
       separator_lanes = c(separator_lanes, lane_offset - 1L)
     }
@@ -83,7 +93,8 @@
 #' `mod_code = c("m", "h")`), each read bar is split into horizontal strips,
 #' one per code, in the order of `data$mod_code` from top to bottom (the read
 #' panel's y-axis title lists the order), and the smooth panel draws one line
-#' per code (by line type).
+#' per code (by line type). With several samples every read panel gets a strip
+#' for each code present in any sample, so the strips line up across panels.
 #'
 #' @param data A `methylation_data` object returned by [read_methylation()],
 #'   or a `multi_methylation_data` object from [merge_methylation()].
@@ -92,7 +103,9 @@
 #'   group, so group order is fixed). Default NULL uses `"start"` when
 #'   ungrouped or `c("start", "group", "mean_mod_prob")` when grouped.
 #'   `mean_mod_prob` is the per-read mean modification probability, or the
-#'   per-read fraction of methylated calls when `call_threshold` is set.
+#'   per-read fraction of methylated calls when `call_threshold` is set. With
+#'   several modification codes (e.g. `mod_code = c("m", "h")`) it is one
+#'   mean over all of a read's calls, every code pooled, not a mean per code.
 #' @param colour_low Colour for low modification probability (default
 #'   `"#BDBDBD"`).
 #' @param colour_high Colour for high modification probability (default
@@ -188,7 +201,9 @@
 #'   **binary calls**: sites with probability at or above the threshold are
 #'   methylated, the rest unmethylated (or ambiguous, see `call_ambiguous`),
 #'   coloured with a discrete scale. The same split drives the read panel and
-#'   every aggregate, so the two always agree.
+#'   every aggregate, so the two always agree. The "Call" legend always lists
+#'   every class (ambiguous only when `call_ambiguous` is above 0), also for a
+#'   sample without sites, so every sample's read panel shares one legend.
 #'
 #'   Binary calls change what every aggregate reports: the smooth panel, the
 #'   delta panel (`show_delta`) and the per-read `mean_mod_prob` used for
@@ -223,7 +238,9 @@
 #'   the two groups (group2 - group1), filled with the colour of whichever
 #'   group is higher. Requires `data` to be grouped (`group_tag` or `snv` in
 #'   [read_methylation()]) with exactly two distinct group values and a single
-#'   modification code; otherwise the panel is skipped with a message. Not
+#'   modification code; otherwise the panel is skipped with a message. It is
+#'   also skipped (with a message) when the two groups' smoothed values share
+#'   no position, e.g. sites that do not overlap. Not
 #'   supported for multi-sample data (`multi_methylation_data`); the argument
 #'   is accepted there but ignored (with a message). Default `FALSE`.
 #'
@@ -340,6 +357,10 @@ plot_methylation = function(data, sort_by = NULL,
     group_na = any(is.na(all_groups)),
     sa = .group_levels(unlist(lapply(samples, function(s) .sa_marker_levels(s$reads))))
   )
+  # With several samples, one set of code strips for every read panel (the
+  # codes present in any sample, as in the shared smooth panel), so the same
+  # y means the same code in stacked panels.
+  panel_codes = if (multi) .multi_sample_codes(samples)
   opts = list(smooth_span = smooth_span, min_indel_size = min_indel_size,
               show_cigar = show_cigar, show_ci = show_ci, binary = !is.null(call_threshold),
               group_colours = resolved_colours)
@@ -348,7 +369,8 @@ plot_methylation = function(data, sort_by = NULL,
   prepared = lapply(samples, function(s) {
     if (nrow(s$reads) == 0L) return(NULL)
     sites_agg = .sites_for_aggregation(s$sites, call_threshold, call_ambiguous)
-    c(.prepare_reads(s, sites_agg, sort_by), list(sites_agg = sites_agg))
+    c(.prepare_reads(s, sites_agg, sort_by, region_start, region_end),
+      list(sites_agg = sites_agg))
   })
 
   # --- 3. Read panel(s) ---
@@ -370,14 +392,14 @@ plot_methylation = function(data, sort_by = NULL,
       colour_strand      = colour_strand,
       strand_colours     = strand_colours,
       group_colours      = resolved_colours,
-      show_x_axis        = FALSE,
       variant_overlay    = build_variant_overlay(s, variants),
       show_cigar         = show_cigar,
       min_indel_size     = min_indel_size,
       show_supplementary = show_supplementary,
       call_threshold     = call_threshold,
       call_ambiguous     = call_ambiguous,
-      legend_levels      = legend_levels
+      legend_levels      = legend_levels,
+      mod_codes          = panel_codes
     )
     if (multi) p + ggplot2::labs(title = nm) else p
   }, prepared, sample_names)
