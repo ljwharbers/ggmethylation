@@ -69,9 +69,7 @@ extract_variant_bases = function(reads, sequences, cigars, variants) {
     base   = base[keep]
     in_del = in_del[keep]
 
-    ub  = toupper(base)
-    cls = ifelse(!is.na(ref_uc[vi]) & ub == ref_uc[vi], "ref",
-                 ifelse(!is.na(alt_uc[vi]) & ub == alt_uc[vi], "alt", "other"))
+    cls = .classify_allele(base, ref_uc[vi], alt_uc[vi])
     cls[in_del] = "del"
     per_read[[i]] = list(ri = rep(i, length(vi)), vi = vi, base = base, cls = cls)
   }
@@ -91,18 +89,31 @@ extract_variant_bases = function(reads, sequences, cigars, variants) {
   )
 }
 
+# "ref", "alt" or "other" for each read base against the variant's `ref` and
+# `alt` alleles, compared case-insensitively (vectorised over all three; a
+# missing allele never matches, a missing base gives NA). Shared by
+# extract_variant_bases() and .snv_genotype().
+.classify_allele = function(base, ref, alt) {
+  b = toupper(base)
+  # as.character(): ifelse() returns a logical vector when every test is NA.
+  as.character(ifelse(!is.na(ref) & b == toupper(ref), "ref",
+                      ifelse(!is.na(alt) & b == toupper(alt), "alt", "other")))
+}
+
 # Query positions of the reference positions `targets` in one read, from its
-# CIGAR and alignment start `pos`: vectorised ref_to_seq(). NA where a target
-# has no aligned query base (inside D/N, or outside the M/=/X blocks).
+# CIGAR and alignment start `pos` (1-based, soft clips counted, hard clips
+# not). NA where a target has no aligned query base (inside D/N, or outside
+# the M/=/X blocks).
 .ref_to_query = function(cigar, pos, targets) {
-  dc = decompose_cigar(cigar, pos)
-  dc = dc[dc$type %in% c("M", "=", "X"), , drop = FALSE]
+  ops = .cigar_ops(cigar, pos)
+  m  = which(ops$type %in% c("M", "=", "X"))
   q  = rep(NA_integer_, length(targets))
-  if (nrow(dc) == 0L) return(q)
-  k  = findInterval(targets, dc$ref_start)
+  if (length(m) == 0L) return(q)
+  ref_start = ops$ref_start[m]
+  k  = findInterval(targets, ref_start)
   ok = k > 0L
-  ok[ok] = targets[ok] <= dc$ref_end[k[ok]]
-  q[ok] = dc$query_start[k[ok]] + as.integer(targets[ok] - dc$ref_start[k[ok]])
+  ok[ok] = targets[ok] <= ops$ref_end[m][k[ok]]
+  q[ok] = ops$query_start[m][k[ok]] + as.integer(targets[ok] - ref_start[k[ok]])
   q
 }
 

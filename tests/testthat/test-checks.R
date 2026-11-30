@@ -44,6 +44,34 @@ test_that(".check_string accepts only a single non-empty string", {
   expect_error(.check_string(1, "s"), "`s` must be a single")
 })
 
+test_that(".check_character accepts a non-empty character vector", {
+  expect_identical(.check_character(c("m", "h"), "x"), c("m", "h"))
+  expect_identical(.check_character("+", "x", choices = c("+", "-")), "+")
+  expect_identical(.check_character(c("-", "+"), "x", choices = c("+", "-")), c("-", "+"))
+})
+
+test_that(".check_character rejects other types, NAs, empty strings and other values", {
+  msg = "`x` must be a non-empty character vector without NAs or empty strings\\."
+  expect_error(.check_character(character(0), "x"), msg)
+  expect_error(.check_character(NULL, "x"), msg)
+  expect_error(.check_character(c("m", NA), "x"), msg)
+  expect_error(.check_character(c("m", ""), "x"), msg)
+  expect_error(.check_character(1, "x"), msg)
+  expect_error(.check_character(factor("m"), "x"), msg)
+  choice_msg = "`x` must be one or more of \"\\+\", \"-\"\\."
+  expect_error(.check_character("x", "x", choices = c("+", "-")), choice_msg)
+  expect_error(.check_character(character(0), "x", choices = c("+", "-")), choice_msg)
+  expect_error(.check_character(c("+", NA), "x", choices = c("+", "-")), choice_msg)
+})
+
+test_that(".check_character with allow_null passes NULL and says so on error", {
+  expect_null(.check_character(NULL, "x", allow_null = TRUE))
+  expect_error(.check_character(character(0), "x", allow_null = TRUE),
+               "`x` must be NULL or a non-empty character vector")
+  expect_error(.check_character("x", "x", choices = c("+", "-"), allow_null = TRUE),
+               "`x` must be NULL or one or more of \"\\+\", \"-\"\\.")
+})
+
 test_that(".check_colours accepts names and hex codes and keeps names", {
   expect_identical(.check_colours("red", "col", n = 1L), "red")
   cols = c("+" = "#4393C3", "-" = "#D6604D")

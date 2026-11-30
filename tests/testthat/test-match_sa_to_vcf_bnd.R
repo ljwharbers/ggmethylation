@@ -196,6 +196,106 @@ test_that("SA reads on the fixture are validated against the BND mate", {
   )
 })
 
+# --- Either end of the partner: both bracket orientations --------------------
+#
+# A breakend's mate piece either starts at the mate position p (ALT `t[p[` /
+# `[p[t`: the partner extends to the right of p, its POS is p) or ends there
+# (ALT `t]p]` / `]p]t`: the partner extends to the left of p, its last
+# reference base is p). The second kind starts far from p, so a partner of
+# any length must match by its end.
+
+flank_reads = function(cigar, sa) {
+  cbind(data.frame(read_name = paste0("r", seq_along(cigar)), stringsAsFactors = FALSE),
+        ggmethylation:::.sa_columns(cigar, rep("+", length(cigar)), sa))
+}
+
+test_that(".sa_columns stores each partner's last reference base", {
+  cols = flank_reads(c("1000M400S", "400S1000M", "300S1000M300S", "1000M"),
+                     c("chr7,4601,-,400M,60,0;",
+                       "chr7,4601,+,400M,60,0;",
+                       "chr3,100,+,1300S300M,60,0;chr7,4601,+,10M2D390M1200H,60,0;",
+                       "chr7,4601,+,400M,60,0;"))
+  # sa_end belongs to the first entry; an unclipped alignment's partner has
+  # an end but no flank.
+  expect_identical(cols$sa_end, c(5000L, 5000L, 399L, 5000L))
+  expect_identical(cols$sa_end_right, c(5000L, NA, 399L, NA))
+  expect_identical(cols$sa_end_left, c(NA, 5000L, 5002L, NA))
+  # An unparseable SA CIGAR gives no end, but keeps its POS.
+  bad = flank_reads(c("1000M400S", "1000M400S"),
+                    c("chr7,4601,-,garbage,60,0;", "chr7,4601,-,400S,60,0;"))
+  expect_identical(bad$sa_pos, c(4601L, 4601L))
+  expect_identical(bad$sa_end, c(NA_integer_, NA_integer_))
+  expect_identical(bad$sa_end_right, c(NA_integer_, NA_integer_))
+})
+
+test_that("a t]p] partner ending at the mate position validates (right flank)", {
+  # BND A]chr7:5000]: the read continues on chr7 in a piece that ends at 5000.
+  reads = flank_reads("1000M400S", "chr7,4601,-,400M,60,0;")
+  bnd = make_bnd(mate_pos = 5000L)
+  res = ggmethylation:::match_sa_to_vcf_bnd(reads, bnd, tol = 50L)
+  expect_true(res$vcf_validated)
+  expect_true(res$vcf_validated_right)
+  expect_false(res$vcf_validated_left)
+  # 399 bp from POS: without the end it would not match.
+  expect_gt(abs(5000L - reads$sa_pos), 50L)
+})
+
+test_that("a ]p]t partner ending at the mate position validates (left flank)", {
+  # BND ]chr7:5000]A: the read comes from a chr7 piece that ends at 5000.
+  reads = flank_reads("400S1000M", "chr7,4601,+,400M,60,0;")
+  res = ggmethylation:::match_sa_to_vcf_bnd(reads, make_bnd(mate_pos = 5020L), tol = 50L)
+  expect_true(res$vcf_validated)
+  expect_true(res$vcf_validated_left)
+  expect_false(res$vcf_validated_right)
+})
+
+test_that("partners starting at the mate position still validate by POS", {
+  # t[p[ (right flank) and [p[t (left flank): the piece starts at p.
+  reads = flank_reads(c("1000M400S", "400S1000M"),
+                      c("chr7,5000,+,400M,60,0;", "chr7,5000,-,400M,60,0;"))
+  res = ggmethylation:::match_sa_to_vcf_bnd(reads, make_bnd(mate_pos = 5000L), tol = 50L)
+  expect_equal(res$vcf_validated, c(TRUE, TRUE))
+  expect_equal(res$vcf_validated_right, c(TRUE, FALSE))
+  expect_equal(res$vcf_validated_left, c(FALSE, TRUE))
+})
+
+test_that("a partner with neither end near the mate does not validate", {
+  reads = flank_reads("1000M400S", "chr7,4601,-,400M,60,0;")
+  res = ggmethylation:::match_sa_to_vcf_bnd(reads, make_bnd(mate_pos = 4800L), tol = 50L)
+  expect_false(res$vcf_validated)
+  expect_false(res$vcf_validated_right)
+})
+
+test_that("objects without the end columns match by POS only, silently", {
+  reads = flank_reads(c("1000M400S", "1000M400S"),
+                      c("chr7,4601,-,400M,60,0;", "chr7,4990,-,400M,60,0;"))
+  bnd = make_bnd(mate_pos = 5000L)
+  # Older / hand-built: per-flank columns, no *_end columns
+  old = reads[, setdiff(names(reads), c("sa_end", "sa_end_left", "sa_end_right"))]
+  expect_silent(res <- ggmethylation:::match_sa_to_vcf_bnd(old, bnd, tol = 50L))
+  expect_equal(res$vcf_validated, c(FALSE, TRUE))
+  expect_equal(res$vcf_validated_right, c(FALSE, TRUE))
+  # First-partner columns only
+  res = ggmethylation:::match_sa_to_vcf_bnd(old[, c("read_name", "sa_chrom", "sa_pos")],
+                                            bnd, tol = 50L)
+  expect_equal(res$vcf_validated, c(FALSE, TRUE))
+  # sa_end alone (no flank columns) is used for the first partner
+  res = ggmethylation:::match_sa_to_vcf_bnd(reads[, c("read_name", "sa_chrom", "sa_pos",
+                                                      "sa_end")], bnd, tol = 50L)
+  expect_equal(res$vcf_validated, c(TRUE, TRUE))
+})
+
+test_that("several reads and BND rows are matched together", {
+  reads = flank_reads(c("1000M400S", "1000M400S", "400S1000M", "1000M"),
+                      c("chr7,4601,-,400M,60,0;", "chr3,11701,+,300M,60,0;",
+                        "chr3,20000,+,300M,60,0;", NA))
+  bnd = data.frame(position = c(6000L, 6500L, 7000L),
+                   mate_chrom = c("chr7", "chr3", NA),
+                   mate_pos = c(5000L, 12000L, NA), stringsAsFactors = FALSE)
+  res = ggmethylation:::match_sa_to_vcf_bnd(reads, bnd, tol = 50L)
+  expect_equal(res$vcf_validated, c(TRUE, TRUE, FALSE, FALSE))
+})
+
 # --- Tests for build_bnd_layer() ---------------------------------------------
 
 test_that("build_bnd_layer returns NULL for NULL input", {

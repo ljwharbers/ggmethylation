@@ -102,6 +102,31 @@ test_that("parse_mm_ml routes insertion-region mods to $insertion_sites", {
   expect_equal(result$insertion_sites$mod_prob, 100 / 255)
 })
 
+test_that("inserted-base calls carry their I operation through to the anchor", {
+  # 2S3M2I2M1D3I2M from 100 (operations S M I M D I M = rows 1-7): S q1-2,
+  # M q3-5 (ref 100-102), I q6-7 (row 3, anchor 103), M q8-9 (103-104),
+  # D 105, I q10-12 (row 6, anchor 106), M q13-14 (106-107).
+  # C's at query 1 (clip), 4 (M), 6 (I), 11 (I), 12 (I), 14 (M).
+  seq = "CAACACAAAACCAC"
+  cigar = "2S3M2I2M1D3I2M"
+  dc = decompose_cigar(cigar, 100L)
+  res = .parse_mods(seq, "C+m,0,0,0,0,0,0;", c(10L, 20L, 30L, 40L, 50L, 60L), "m", "+",
+                    cigar, 100L, dc = dc)
+  expect_identical(res$sites$position, c(101L, 107L))
+  expect_identical(res$insertion_sites$query_pos, c(6L, 11L, 12L))
+  expect_identical(res$insertion_sites$ins_op, c(3L, 6L, 6L))
+  anchored = .anchor_insertion_sites(res$insertion_sites, dc, "r1")
+  expect_identical(anchored$ref_anchor, c(103L, 106L, 106L))
+  expect_identical(anchored$ins_offset, c(1L, 2L, 3L))
+  expect_identical(anchored$ins_length, c(2L, 3L, 3L))
+  expect_identical(anchored$mod_prob, c(30, 40, 50) / 255)
+  expect_named(anchored, names(.empty_insertion_sites()))
+  # No inserted-base calls: the empty template
+  none = .parse_mods("ACGT", "C+m,0;", 10L, "m", "+", "4M", 100L)
+  expect_identical(.anchor_insertion_sites(none$insertion_sites, decompose_cigar("4M", 100L), "r1"),
+                   .empty_insertion_sites())
+})
+
 test_that("parse_mm_ml drops mods that fall in soft clips", {
   # seq: 8 bases, CIGAR 3S5M from pos 100
   #   query 1-3 -> NA (soft clip)
