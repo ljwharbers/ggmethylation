@@ -46,6 +46,24 @@
   x
 }
 
+# A non-empty character vector without NAs or empty strings. With `choices`,
+# every element must be one of them. With `allow_null`, NULL is accepted and
+# returned as is.
+.check_character = function(x, name, choices = NULL, allow_null = FALSE) {
+  if (allow_null && is.null(x)) return(NULL)
+  ok = is.character(x) && length(x) > 0L && !anyNA(x) && all(nzchar(x))
+  if (ok && !is.null(choices)) ok = all(x %in% choices)
+  if (!ok) {
+    stop(sprintf("`%s` must be %s%s.", name, if (allow_null) "NULL or " else "",
+                 if (is.null(choices)) {
+                   "a non-empty character vector without NAs or empty strings"
+                 } else {
+                   paste("one or more of", paste0("\"", choices, "\"", collapse = ", "))
+                 }), call. = FALSE)
+  }
+  x
+}
+
 # A character vector of colours R can draw (names or hex codes), without NAs.
 # `n`, when given, is the required length.
 .check_colours = function(x, name, n = NULL) {

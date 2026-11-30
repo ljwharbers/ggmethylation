@@ -53,10 +53,11 @@
 #' @param min_mapq Integer. Minimum mapping quality (MAPQ) threshold
 #'   (default \code{0L}, no filtering). Reads with MAPQ below this value,
 #'   or with missing MAPQ, are excluded before MM/ML parsing.
-#' @param strand_filter Character vector. Which strands to include. One or
-#'   both of \code{"+"} and \code{"-"} (default \code{c("+", "-")}, both
-#'   strands). Use \code{"+"} or \code{"-"} alone to restrict to a single
-#'   strand.
+#' @param strand_filter Character vector or `NULL`. Which strands to include.
+#'   One or both of \code{"+"} and \code{"-"} (default \code{c("+", "-")},
+#'   both strands); `NULL` also means both strands. Use \code{"+"} or
+#'   \code{"-"} alone to restrict to a single strand. Anything else (another
+#'   value, `NA`, an empty vector) is an error.
 #' @param min_read_length Integer. Minimum read length in reference-space
 #'   base pairs (default \code{0L}, no filtering). Reads shorter than this
 #'   value are excluded before MM/ML parsing.
@@ -183,7 +184,9 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   if (!is.null(group_tag) && !is.null(snv)) {
     stop("`group_tag` and `snv` are mutually exclusive.", call. = FALSE)
   }
-  strand_filter = match.arg(strand_filter, choices = c("+", "-"), several.ok = TRUE)
+  strand_filter = .check_character(strand_filter, "strand_filter", choices = c("+", "-"),
+                                   allow_null = TRUE)
+  strand_filter = if (is.null(strand_filter)) c("+", "-") else unique(strand_filter)
   max_reads = .check_number(max_reads, "max_reads", min = 1, whole = TRUE,
                             allow_inf = TRUE)
   .check_number(min_mapq, "min_mapq", min = 0)

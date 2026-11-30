@@ -15,7 +15,25 @@ test_that("strand_filter keeps only the requested strand", {
   expect_equal(nrow(plus$reads) + nrow(minus$reads), nrow(both$reads))
   # Calls follow their reads
   expect_true(all(plus$sites$read_name %in% plus$reads$read_name))
-  expect_error(read_all(strand_filter = "x"), "should be one of")
+})
+
+test_that("strand_filter = NULL keeps both strands", {
+  both = read_all(max_reads = Inf)
+  null = read_all(max_reads = Inf, strand_filter = NULL)
+  expect_setequal(unique(null$reads$strand), c("+", "-"))
+  expect_identical(null$reads$read_name, both$reads$read_name)
+  # Order and repeats do not matter
+  expect_identical(read_all(max_reads = Inf, strand_filter = c("-", "+", "-"))$reads$read_name,
+                   both$reads$read_name)
+})
+
+test_that("strand_filter is validated", {
+  msg = "`strand_filter` must be NULL or one or more of \"\\+\", \"-\""
+  expect_error(read_all(strand_filter = "x"), msg)
+  expect_error(read_all(strand_filter = character(0)), msg)
+  expect_error(read_all(strand_filter = c("+", NA)), msg)
+  expect_error(read_all(strand_filter = 1), msg)
+  expect_error(read_all(strand_filter = ""), msg)
 })
 
 test_that("per_group_downsample caps every group and drops ungrouped reads", {
