@@ -130,6 +130,12 @@
   c(intersect(mod_code, seen), setdiff(seen, mod_code))
 }
 
+# The codes present in any sample of a multi-sample object, in sample order:
+# the strips of every read panel and the line types of the shared smooth panel.
+.multi_sample_codes = function(samples) {
+  unique(unlist(lapply(samples, function(s) .present_codes(s$mod_code, s$sites))))
+}
+
 # Smooth panel for a single sample: one line per group (or one overall line),
 # with a linetype per modification code when several codes are present.
 .single_smooth_panel = function(data, sites_agg, region_start, region_end,
@@ -175,7 +181,7 @@
 # grouped, colour by group and linetype by sample (or sample x code).
 .multi_smooth_panel = function(samples, prepared, region_start, region_end,
                                opts) {
-  codes = unique(unlist(lapply(samples, function(s) .present_codes(s$mod_code, s$sites))))
+  codes = .multi_sample_codes(samples)
   multi_code = length(codes) > 1L
 
   smoothed = do.call(rbind, Map(function(s, prep, nm) {

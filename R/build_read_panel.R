@@ -310,6 +310,11 @@
 #'   [plot_methylation()] passes the union over all samples so every read
 #'   panel has identical legends and colours, which patchwork then merges.
 #'   `NULL` uses the levels present in `data`.
+#' @param mod_codes `NULL`, or the modification codes that get a strip in each
+#'   read bar, top to bottom. [plot_methylation()] passes the codes present in
+#'   any sample of a multi-sample object, so every read panel has the same
+#'   strip layout. `NULL` uses the codes of `data$mod_code` present in the
+#'   panel's sites.
 #'
 #' @return A [ggplot2::ggplot] object.
 #'
@@ -331,7 +336,8 @@ build_read_panel = function(data,
                              show_supplementary = FALSE,
                              call_threshold     = NULL,
                              call_ambiguous     = NULL,
-                             legend_levels      = NULL) {
+                             legend_levels      = NULL,
+                             mod_codes          = NULL) {
   # Marker flanks (back-filled from `clip_side` for objects without them).
   data$reads = .with_sa_sides(data$reads)
   if (is.null(legend_levels)) {
@@ -441,7 +447,7 @@ build_read_panel = function(data,
                          needs_new_scale = !is.null(fill_var),
                          sa_levels = legend_levels$sa)
   }
-  mod_codes = .present_codes(data$mod_code, sites_plot)
+  if (is.null(mod_codes)) mod_codes = .present_codes(data$mod_code, sites_plot)
   p = .add_mod_prob_segments(p, sites_plot, half_height, line_width,
                               colour_low, colour_high, colour_ambiguous,
                               call_threshold, call_ambiguous,

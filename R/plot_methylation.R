@@ -93,7 +93,8 @@
 #' `mod_code = c("m", "h")`), each read bar is split into horizontal strips,
 #' one per code, in the order of `data$mod_code` from top to bottom (the read
 #' panel's y-axis title lists the order), and the smooth panel draws one line
-#' per code (by line type).
+#' per code (by line type). With several samples every read panel gets a strip
+#' for each code present in any sample, so the strips line up across panels.
 #'
 #' @param data A `methylation_data` object returned by [read_methylation()],
 #'   or a `multi_methylation_data` object from [merge_methylation()].
@@ -354,6 +355,10 @@ plot_methylation = function(data, sort_by = NULL,
     group_na = any(is.na(all_groups)),
     sa = .group_levels(unlist(lapply(samples, function(s) .sa_marker_levels(s$reads))))
   )
+  # With several samples, one set of code strips for every read panel (the
+  # codes present in any sample, as in the shared smooth panel), so the same
+  # y means the same code in stacked panels.
+  panel_codes = if (multi) .multi_sample_codes(samples)
   opts = list(smooth_span = smooth_span, min_indel_size = min_indel_size,
               show_cigar = show_cigar, show_ci = show_ci, binary = !is.null(call_threshold),
               group_colours = resolved_colours)
@@ -391,7 +396,8 @@ plot_methylation = function(data, sort_by = NULL,
       show_supplementary = show_supplementary,
       call_threshold     = call_threshold,
       call_ambiguous     = call_ambiguous,
-      legend_levels      = legend_levels
+      legend_levels      = legend_levels,
+      mod_codes          = panel_codes
     )
     if (multi) p + ggplot2::labs(title = nm) else p
   }, prepared, sample_names)
