@@ -151,9 +151,14 @@ list_insertion_loci = function(data, tol_pos = 10L, tol_len = 0.20,
   result_list = vector("list", length(clusters))
 
   all_read_names = data$reads$read_name
-  read_start = pmin(data$reads$bam_pos, data$reads$start)
-  # `end` is clipped to the queried region; the unclipped end decides whether a
-  # read spans a locus near the region edge (hand-built objects may lack it).
+  # `start`/`end` are clipped to the queried region; the unclipped span decides
+  # whether a read spans a locus near the region edge (hand-built objects may
+  # lack bam_pos/bam_end).
+  read_start = if (is.null(data$reads$bam_pos)) {
+    data$reads$start
+  } else {
+    pmin(data$reads$bam_pos, data$reads$start)
+  }
   read_end   = if (is.null(data$reads$bam_end)) {
     data$reads$end
   } else {

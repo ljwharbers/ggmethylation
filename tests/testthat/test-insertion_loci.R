@@ -369,3 +369,13 @@ test_that("a read clipped to the region edge can still be a non-carrier", {
   expect_equal(nrow(loci), 1L)
   expect_equal(loci$noncarriers[[1L]], "n1")
 })
+
+test_that("non-carriers are found when $reads has no bam_pos (B2)", {
+  # Hand-built objects may lack bam_pos/bam_end; `start`/`end` are used then.
+  reads = make_reads(c("c1", "c2", "n1"), 1L, 300L)
+  reads$bam_pos = NULL
+  cf = make_cf(c("c1", "c2"), c(100L, 102L), c(50L, 50L))
+  loci = list_insertion_loci(make_test_md(reads, cf), min_reads = 2L)
+  expect_equal(loci$noncarriers[[1L]], "n1")
+  expect_equal(loci$n_noncarriers, 1L)
+})
