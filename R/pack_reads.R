@@ -28,43 +28,45 @@ pack_reads = function(reads, gap = 10, clip_side = NULL, clip_gap = 100L) {
     return(integer(0L))
   }
 
-  lanes = list()
-  result = integer(n)
+  start = reads$start
+  end   = reads$end
+  # Per read: does it carry a marker on its left (facing the lane's previous
+  # read) or on its right (facing the lane's next read)?
+  marker_aware = !is.null(clip_side)
+  if (marker_aware) {
+    sides = clip_side[seq_len(n)]
+    left  = sides %in% c("left", "both")
+    right = sides %in% c("right", "both")
+  }
+
+  # Per-lane state, preallocated (at most one lane per read): the end of the
+  # lane's last read and whether that read has a right marker. Each read goes
+  # to the first lane it fits in, found with one vectorised comparison.
+  lane_end   = numeric(n)
+  lane_right = logical(n)
+  n_lanes    = 0L
+  result     = integer(n)
 
   for (i in seq_len(n)) {
-    placed = FALSE
-    for (j in seq_along(lanes)) {
-      # Determine the effective gap for this pair of reads
-      if (!is.null(clip_side)) {
-        prev_clip = lanes[[j]]$clip
-        curr_clip = clip_side[i]
-        if ((!is.na(prev_clip) && prev_clip %in% c("right", "both")) ||
-            (!is.na(curr_clip) && curr_clip %in% c("left", "both"))) {
-          effective_gap = clip_gap
-        } else {
-          effective_gap = gap
-        }
+    j = NA_integer_
+    if (n_lanes > 0L) {
+      k = seq_len(n_lanes)
+      effective_gap = if (!marker_aware) {
+        gap
+      } else if (left[i]) {
+        clip_gap
       } else {
-        effective_gap = gap
+        ifelse(lane_right[k], clip_gap, gap)
       }
-
-      if (reads$start[i] > lanes[[j]]$end + effective_gap) {
-        result[i] = j
-        lanes[[j]] = list(
-          end  = reads$end[i],
-          clip = if (!is.null(clip_side)) clip_side[i] else NA
-        )
-        placed = TRUE
-        break
-      }
+      j = which(start[i] > lane_end[k] + effective_gap)[1L]
     }
-    if (!placed) {
-      lanes = c(lanes, list(list(
-        end  = reads$end[i],
-        clip = if (!is.null(clip_side)) clip_side[i] else NA
-      )))
-      result[i] = length(lanes)
+    if (is.na(j)) {
+      n_lanes = n_lanes + 1L
+      j = n_lanes
     }
+    result[i] = j
+    lane_end[j] = end[i]
+    if (marker_aware) lane_right[j] = right[i]
   }
 
   result
