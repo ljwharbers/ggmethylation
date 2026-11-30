@@ -169,8 +169,12 @@
       colour_guide = FALSE
     )
   } else if (multi_code) {
+    # One line per code, by line type as in every other smooth panel, in the
+    # fixed colour of the single ungrouped line.
     .build_smooth_panel(smoothed, region_start, region_end, y_label, opts$show_ci,
-                        colour = "mod_code", labels = list(colour = "Modification"))
+                        linetype = "mod_code",
+                        linetype_values = .linetype_values(codes, "modification codes"),
+                        linetype_name = "Modification")
   } else {
     .build_smooth_panel(smoothed, region_start, region_end, y_label, opts$show_ci)
   }
