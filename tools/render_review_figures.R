@@ -18,8 +18,9 @@
 #   04 grouped, binary calls (call_threshold = 0.5, call_ambiguous = 0.1)
 #   05 two samples (merge_methylation(), two downsamples), binary calls
 #   06 plot_insertion_locus() for the first locus of list_insertion_loci()
-#   07 figure 02 on the default pdf() device (fails on text pdf() cannot draw)
-#   08 gene track from a small hand-written GTF (only with the Suggests
+#   07, 08 figures 01 and 02 on the default pdf() device (fails on text
+#      pdf() cannot draw)
+#   09 gene track from a small hand-written GTF (only with the Suggests
 #      packages read_annotations() needs; listed as skipped otherwise)
 # The script stops with an error when any figure fails. Warnings are printed
 # per figure; on the pdf() device a font or encoding warning is an error.
@@ -91,7 +92,8 @@ md_hp = read_methylation(bam, region, group_tag = "HP", seed = 1)
 vars = read_variants(vcf, region)
 
 # --- Figures ------------------------------------------------------------------
-render("01_grouped_two_codes_vcf.png", plot_methylation(md_hp2, variants = vars))
+fig1 = function() plot_methylation(md_hp2, variants = vars)
+render("01_grouped_two_codes_vcf.png", fig1())
 
 fig2 = function() plot_methylation(md_hp, show_delta = TRUE, variants = vars)
 render("02_grouped_delta_vcf.png", fig2())
@@ -114,14 +116,15 @@ render("06_insertion_locus.png", {
   plot_insertion_locus(md_hp, loci[1L, ], flank = 300)
 }, height = 7)
 
-render("07_grouped_delta_vcf.pdf", fig2(), device = "pdf",
-       fatal_warning = "conversion failure|mbcsToSbcs|font|metric information|encoding")
+pdf_warning = "conversion failure|mbcsToSbcs|font|metric information|encoding"
+render("07_grouped_two_codes_vcf.pdf", fig1(), device = "pdf", fatal_warning = pdf_warning)
+render("08_grouped_delta_vcf.pdf", fig2(), device = "pdf", fatal_warning = pdf_warning)
 
 annotation_pkgs = c("GenomicFeatures", "txdbmaker", "rtracklayer", "AnnotationDbi")
 missing_pkgs = annotation_pkgs[!vapply(annotation_pkgs, requireNamespace, logical(1L),
                                        quietly = TRUE)]
 if (length(missing_pkgs) == 0L) {
-  render("08_gene_track.png", {
+  render("09_gene_track.png", {
     gtf = file.path(tempdir(), "review_genes.gtf")
     attr = function(gene, tx, exon) sprintf(
       'gene_id "%s"; transcript_id "%s"; gene_name "%s"; exon_number "%d";',
@@ -145,9 +148,9 @@ if (length(missing_pkgs) == 0L) {
     plot_methylation(md_hp, annotations = genes)
   })
 } else {
-  cat(sprintf("%-40s skipped (not installed: %s)\n", "08_gene_track.png",
+  cat(sprintf("%-40s skipped (not installed: %s)\n", "09_gene_track.png",
               paste(missing_pkgs, collapse = ", ")))
-  results[nrow(results) + 1L, ] = list("08_gene_track.png", "skipped",
+  results[nrow(results) + 1L, ] = list("09_gene_track.png", "skipped",
                                        paste("not installed:", paste(missing_pkgs, collapse = ", ")))
 }
 
