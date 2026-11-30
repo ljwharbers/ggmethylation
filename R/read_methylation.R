@@ -97,8 +97,11 @@
 #'       right flank on the plus strand and the left flank on the minus
 #'       strand. When only one end is clipped, that end is the side. A
 #'       partner that cannot be placed (on an unclipped alignment, or, with
-#'       both ends clipped, an SA entry overlapping this alignment in the
-#'       read or whose CIGAR gives another read length) has no side; it still
+#'       both ends clipped, an SA entry that contains or is contained in
+#'       this alignment in the read, or whose CIGAR gives another read
+#'       length) has no side; a partner that only partly overlaps this
+#'       alignment at the junction, as chimeric alignments often do, is
+#'       placed as usual. A partner without a side still
 #'       counts for `sa_chrom` / `sa_pos` when it is the first entry. With
 #'       several partners on one flank, the one nearest in the read is
 #'       recorded.}

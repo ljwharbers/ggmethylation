@@ -112,8 +112,9 @@ the VCF overlay is fast enough for a few hundred variants.
   `vcf_validated_left` / `vcf_validated_right`; `vcf_validated` is `TRUE`
   when either flank or the first SA entry matches). `sa_chrom` / `sa_pos`
   still hold the first SA entry and `clip_side` still reports raw clipping.
-  An alignment with no clipped end (or an SA entry overlapping it in the
-  read) has no side and no marker. Lane packing keeps its wider gap only
+  An alignment with no clipped end, or an SA entry that contains or is
+  contained in it in the read, has no side and no marker; a partner that
+  only partly overlaps the alignment at the junction is placed as usual. Lane packing keeps its wider gap only
   next to a marker, so trimmed reads without a partner pack as closely as
   other reads. Objects without `sa_side` (built by hand or by an older
   version) are marked at their clipped ends as before, without a warning.

@@ -124,6 +124,23 @@ test_that("of two partners on one flank, the one adjacent in the read is kept", 
   expect_equal(cols$sa_chrom, "chr7")  # first entry, whatever its flank
 })
 
+test_that("a partner partly overlapping the alignment at the junction is placed", {
+  # Aligners often let the two parts of a chimeric read overlap by a few bases:
+  # here (+) read 50..599, chr7 (+) read 590..999.
+  s = sides("50S550M400S", "+", "chr7,5000,+,590S410M,60,0;")
+  expect_equal(s$side, "right")
+  # upstream partner overlapping by 10 bases: read 0..409 against 400..949
+  expect_equal(sides("400S550M50S", "+", "chr7,5000,+,410M590S,60,0;")$side, "left")
+  # the same junction seen from the minus strand
+  expect_equal(sides("400S550M50S", "-", "chr7,5000,+,590S410M,60,0;")$side, "left")
+  # Of two partners on one flank the overlapping one is the adjacent one:
+  # here read 0..299, chr3 read 290..599 (overlaps by 10), chr7 read 600..999.
+  cols = sa_cols("300M700S", "+",
+                 "chr7,5000,+,600H400M,60,0;chr3,100,+,290S310M400S,60,0;")
+  expect_equal(cols$sa_side, "right")
+  expect_equal(cols$sa_chrom_right, "chr3")
+})
+
 # --- undecidable and malformed ------------------------------------------------
 
 test_that("one clipped end decides when the SA CIGAR is abbreviated", {
@@ -133,7 +150,7 @@ test_that("one clipped end decides when the SA CIGAR is abbreviated", {
   expect_equal(sides("300S2510M", "-", "chr3,12000,-,300M,60,0;")$side, "left")
 })
 
-test_that("an unclipped alignment or an overlapping partner has no side", {
+test_that("an unclipped alignment or a containing partner has no side", {
   cols = sa_cols("600M", "+", "chr1,4000,+,600M,60,0;")
   expect_true(is.na(cols$sa_side))
   expect_equal(cols$sa_chrom, "chr1")  # still recorded as the first partner
