@@ -447,6 +447,21 @@ plot_insertion_locus = function(data, locus,
   min_gap = 0.15 * total
   left  = left[abs(left - mid) >= min_gap]
   right = right[abs(right + mid_width - mid) >= min_gap]
+  # A flank shortened to the region gets breaks as dense as a long one; keep
+  # labels at least 8% of the window apart (from left to right).
+  thin = function(b) {
+    keep = logical(length(b))
+    last = -Inf
+    for (i in seq_along(b)) {
+      if (b[i] - last >= 0.08 * total) {
+        keep[i] = TRUE
+        last = b[i]
+      }
+    }
+    b[keep]
+  }
+  left  = thin(left)
+  right = thin(right)
   list(
     breaks = c(left, mid, right + mid_width),
     labels = c(scales::comma(left),

@@ -372,6 +372,13 @@ test_that("the window is clipped to the region of `data` (B3)", {
   # The right flank's axis breaks stay inside the shortened window.
   br = ggplot2::ggplot_build(p[[2L]])$layout$panel_params[[1L]]$x$get_breaks()
   expect_true(all(br[!is.na(br)] <= 1150.5))
+  # A short flank does not crowd its labels: breaks at least 8% of the window
+  # apart.
+  expect_gte(min(diff(sort(br[!is.na(br)]))), 0.08 * 351)
+  md$region = GenomicRanges::GRanges("chr1", IRanges::IRanges(1L, 1050L))
+  p = suppressMessages(plot_insertion_locus(md, locus, show_smoothed = FALSE))
+  br = ggplot2::ggplot_build(p)$layout$panel_params[[1L]]$x$get_breaks()
+  expect_gte(min(diff(sort(br[!is.na(br)]))), 0.08 * 301)
 
   # Clipped on the left: region starts at 950.
   md = pil_md()
