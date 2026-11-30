@@ -100,6 +100,21 @@ test_that("merge_methylation errors on different mod_code", {
   )
 })
 
+test_that("merge_methylation accepts the same mod codes in another order", {
+  md1 = make_methylation_data(mod_code = c("m", "h"))
+  md2 = make_methylation_data(mod_code = c("h", "m"))
+  merged = merge_methylation(a = md1, b = md2)
+  # The first sample's order is used for the merged object and every sample,
+  # so read strips and smooth lines are ordered alike in every panel.
+  expect_identical(merged$mod_code, c("m", "h"))
+  expect_identical(merged$samples$a$mod_code, c("m", "h"))
+  expect_identical(merged$samples$b$mod_code, c("m", "h"))
+
+  # A real subset or superset of codes is still an error.
+  expect_error(merge_methylation(a = md1, b = make_methylation_data(mod_code = "m")),
+               "All samples must use the same modification code")
+})
+
 # --- Test 5: error when samples are unnamed ---
 
 test_that("merge_methylation errors when samples are unnamed", {
