@@ -65,6 +65,58 @@ test_that("aligned length uses the full alignment, not the span clipped to the r
                                    as.integer(stats::median(full))))
 })
 
+test_that("with one code the summary keeps one pooled mean, unnamed", {
+  md = suppressWarnings(read_methylation(fixture_bam(), "chr1:1000-7000",
+                                         group_tag = "HP", seed = 1))
+  s = summary(md)
+  expect_named(s$groups, c("group", "n_reads", "mean_mod_prob", "median_mod_prob"))
+  expect_null(names(s$overall_mean_mod_prob))
+  expect_length(s$overall_mean_mod_prob, 1L)
+  expect_equal(s$overall_mean_mod_prob, round(mean(md$sites$mod_prob), 4L))
+  expect_output(print(s), "Overall mean mod:  [0-9.]+\n")
+  expect_output(print(md), "1: [0-9]+ reads, mean methylation [0-9.]+\n")
+})
+
+test_that("with several codes the summary and print report each code's mean", {
+  md = suppressWarnings(read_methylation(fixture_bam(), "chr1:1000-7000",
+                                         mod_code = c("m", "h"), group_tag = "HP",
+                                         seed = 1))
+  expect_setequal(unique(md$sites$mod_code), c("m", "h"))
+  s = summary(md)
+  code_mean = function(cd, keep = TRUE) {
+    round(mean(md$sites$mod_prob[md$sites$mod_code == cd & keep]), 4L)
+  }
+  # Overall: one mean per code, named by code in mod_code order
+  expect_identical(names(s$overall_mean_mod_prob), c("m", "h"))
+  expect_equal(unname(s$overall_mean_mod_prob), c(code_mean("m"), code_mean("h")))
+  # The pooled mean would sit between the two; it is not reported
+  expect_false(any(abs(s$overall_mean_mod_prob - round(mean(md$sites$mod_prob), 4L)) < 1e-4))
+  # Groups: one row per group x code
+  expect_named(s$groups, c("group", "mod_code", "n_reads", "mean_mod_prob", "median_mod_prob"))
+  expect_identical(s$groups$group, c("1", "1", "2", "2"))
+  expect_identical(s$groups$mod_code, c("m", "h", "m", "h"))
+  in_g1 = md$sites$group %in% "1"
+  expect_equal(s$groups$mean_mod_prob[1:2],
+               c(code_mean("m", in_g1), code_mean("h", in_g1)))
+  expect_equal(s$groups$n_reads[1:2], rep(sum(md$reads$group %in% "1"), 2L))
+  # Printed text
+  expect_output(print(s), sprintf("Overall mean mod:  m %.2f, h %.2f",
+                                  s$overall_mean_mod_prob[["m"]],
+                                  s$overall_mean_mod_prob[["h"]]))
+  expect_output(print(md), "1: [0-9]+ reads, mean methylation m [0-9.]+, h [0-9.]+\n")
+})
+
+test_that("a code without sites gets NA in the per-code summary", {
+  md = suppressWarnings(read_methylation(fixture_bam(), "chr1:1000-7000",
+                                         mod_code = c("m", "a"), group_tag = "HP",
+                                         seed = 1))
+  s = summary(md)
+  expect_true(is.na(s$overall_mean_mod_prob[["a"]]))
+  expect_false(is.na(s$overall_mean_mod_prob[["m"]]))
+  expect_true(all(is.na(s$groups$mean_mod_prob[s$groups$mod_code == "a"])))
+  expect_output(print(s), "Overall mean mod:  m [0-9.]+, a NA")
+})
+
 test_that("summary of a multi_methylation_data object is a list of sample summaries", {
   md = suppressWarnings(read_methylation(fixture_bam(), "chr1:1000-7000",
                                          group_tag = "HP", seed = 1))
@@ -81,4 +133,17 @@ test_that("summary of a multi_methylation_data object is a list of sample summar
   expect_true(any(grepl("=== Sample: B ===", out, fixed = TRUE)))
   expect_equal(sum(grepl("^methylation_data summary", out)), 2L)
   expect_true(any(grepl("no reads", out)))
+})
+
+test_that("a multi-sample summary reports each code per sample", {
+  md = suppressWarnings(read_methylation(fixture_bam(), "chr1:1000-7000",
+                                         mod_code = c("m", "h"), seed = 1))
+  md2 = md
+  md2$mod_code = c("h", "m")
+  s = summary(merge_methylation(A = md, B = md2))
+  # merge_methylation() gives every sample the first sample's code order
+  expect_identical(names(s$A$overall_mean_mod_prob), c("m", "h"))
+  expect_identical(s$B$overall_mean_mod_prob, s$A$overall_mean_mod_prob)
+  out = utils::capture.output(print(s))
+  expect_equal(sum(grepl("Overall mean mod:  m [0-9.]+, h [0-9.]+", out)), 2L)
 })

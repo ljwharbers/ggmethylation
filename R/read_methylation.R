@@ -743,19 +743,50 @@ empty_methylation_data = function(gr, mod_code, group_tag, snv_position = NULL) 
 }
 
 # Per-group read counts and mean/median modification probability, one row per
-# non-NA group in sorted order (NULL when there are no groups).
+# non-NA group in sorted order (NULL when there are no groups). With more than
+# one code in `x$mod_code` the probabilities of different modifications are
+# not pooled: one row per group and code (column `mod_code`, codes in
+# `x$mod_code` order; NA means for a code without sites in that group).
 .group_stats = function(x) {
   groups = sort(unique(x$reads$group[!is.na(x$reads$group)]))
+  by_code = length(x$mod_code) > 1L
+  stat = function(f, mods) if (length(mods) > 0L) f(mods, na.rm = TRUE) else NA_real_
   do.call(rbind, lapply(groups, function(g) {
-    mods = x$sites$mod_prob[!is.na(x$sites$group) & x$sites$group == g]
-    data.frame(
-      group           = g,
-      n_reads         = sum(x$reads$group == g, na.rm = TRUE),
-      mean_mod_prob   = if (length(mods) > 0L) mean(mods, na.rm = TRUE) else NA_real_,
-      median_mod_prob = if (length(mods) > 0L) stats::median(mods, na.rm = TRUE) else NA_real_,
-      stringsAsFactors = FALSE
-    )
+    in_g = !is.na(x$sites$group) & x$sites$group == g
+    codes = if (by_code) x$mod_code else NA_character_
+    rows = lapply(codes, function(cd) {
+      mods = x$sites$mod_prob[in_g & (!by_code | x$sites$mod_code %in% cd)]
+      data.frame(
+        group           = g,
+        mod_code        = cd,
+        n_reads         = sum(x$reads$group == g, na.rm = TRUE),
+        mean_mod_prob   = stat(mean, mods),
+        median_mod_prob = stat(stats::median, mods),
+        stringsAsFactors = FALSE
+      )
+    })
+    out = do.call(rbind, rows)
+    if (!by_code) out$mod_code = NULL
+    out
   }))
+}
+
+# Mean modification probability over all sites (4 decimals; NA without
+# sites). With more than one code in `x$mod_code`, one mean per code, named by
+# code, instead of a mean pooled over different modifications.
+.overall_mean_mod_prob = function(x) {
+  code_mean = function(keep) {
+    p = x$sites$mod_prob[keep]
+    if (length(p) > 0L) round(mean(p, na.rm = TRUE), 4L) else NA_real_
+  }
+  if (length(x$mod_code) <= 1L) return(code_mean(rep(TRUE, nrow(x$sites))))
+  vapply(x$mod_code, function(cd) code_mean(x$sites$mod_code %in% cd), numeric(1L))
+}
+
+# "0.52", or "m 0.52, h 0.10" for a named per-code vector; NA as `na`.
+.format_mod_means = function(means, na = "NA") {
+  txt = ifelse(is.na(means), na, sprintf("%.2f", means))
+  if (is.null(names(means))) txt else paste(names(means), txt, collapse = ", ")
 }
 
 # Reference span of each read's full alignment (`bam_end - bam_pos + 1`), not
@@ -772,7 +803,9 @@ empty_methylation_data = function(gr, mod_code, group_tag, snv_position = NULL) 
 #' Print a methylation_data object
 #'
 #' The median aligned length is the reference span of each read's full
-#' alignment, not of the part inside the queried region.
+#' alignment, not of the part inside the queried region. For grouped data
+#' the mean modification probability of each group is shown, one per code
+#' when the object holds several modification codes.
 #'
 #' @param x A `methylation_data` object.
 #' @param ... Additional arguments (ignored).
@@ -802,11 +835,14 @@ print.methylation_data = function(x, ...) {
 
   if (!is.null(x$group_tag)) {
     stats_df = .group_stats(x)
-    n_groups = if (is.null(stats_df)) 0L else nrow(stats_df)
-    cat(sprintf("Group tag: %s (%d groups)\n", x$group_tag, n_groups))
-    for (i in seq_len(n_groups)) {
-      cat(sprintf("  %s: %d reads, mean methylation %.2f\n", stats_df$group[i],
-                  stats_df$n_reads[i], round(stats_df$mean_mod_prob[i], 2L)))
+    groups = if (is.null(stats_df)) character(0) else unique(stats_df$group)
+    cat(sprintf("Group tag: %s (%d groups)\n", x$group_tag, length(groups)))
+    for (g in groups) {
+      rows = stats_df[stats_df$group == g, , drop = FALSE]
+      means = round(rows$mean_mod_prob, 2L)
+      if ("mod_code" %in% names(rows)) names(means) = rows$mod_code
+      cat(sprintf("  %s: %d reads, mean methylation %s\n", g, rows$n_reads[1L],
+                  .format_mod_means(means)))
     }
   }
 
@@ -825,7 +861,15 @@ print.methylation_data = function(x, ...) {
 #'   `group_tag`, `strand` (data frame of reads per strand), `read_length`
 #'   (list of `min`, `median` and `max` aligned length in bp: the reference
 #'   span of each read's full alignment, `NA` without reads), `groups`
-#'   (per-group data frame or `NULL`) and `overall_mean_mod_prob`.
+#'   (per-group data frame with `group`, `n_reads`, `mean_mod_prob` and
+#'   `median_mod_prob`, or `NULL`) and `overall_mean_mod_prob` (mean
+#'   modification probability over all sites, `NA` without sites).
+#'
+#'   With more than one modification code (e.g. `mod_code = c("m", "h")`)
+#'   the probabilities of different modifications are not pooled:
+#'   `overall_mean_mod_prob` is a numeric vector with one mean per code,
+#'   named by code, and `groups` has one row per group and code, with an
+#'   extra `mod_code` column after `group`. A code without sites gets `NA`.
 #' @examples
 #' bam = system.file("extdata", "synthetic.bam", package = "ggmethylation")
 #' md = read_methylation(bam, "chr1:1000-7000", group_tag = "HP")
@@ -850,9 +894,7 @@ summary.methylation_data = function(object, ...) {
   else
     list(median = NA_integer_, min = NA_integer_, max = NA_integer_)
 
-  overall_mean = if (nrow(object$sites) > 0L)
-    round(mean(object$sites$mod_prob, na.rm = TRUE), 4L)
-  else NA_real_
+  overall_mean = .overall_mean_mod_prob(object)
 
   groups_df = NULL
   if (!is.null(object$group_tag)) {
@@ -904,8 +946,7 @@ print.summary.methylation_data = function(x, ...) {
   cat(sprintf("Sites:             %d\n", x$n_sites))
   cat(sprintf("Modification:      %s\n", paste(x$mod_code, collapse = ", ")))
   cat(sprintf("Overall mean mod:  %s\n",
-              if (is.na(x$overall_mean_mod_prob)) "NA (no sites)"
-              else sprintf("%.2f", x$overall_mean_mod_prob)))
+              .format_mod_means(x$overall_mean_mod_prob, na = "NA (no sites)")))
   if (!is.null(x$groups)) {
     cat(sprintf("\nGroup breakdown (%s):\n", x$group_tag))
     print(x$groups, row.names = FALSE, digits = 4)
