@@ -345,7 +345,7 @@ plot_insertion_locus = function(data, locus,
   rownames(smooth_df) = NULL
 
   multi_code = length(mod_codes) > 1L
-  y_label = if (is.null(call_threshold)) "Mean mod. prob." else "Fraction methylated"
+  y_label = .smooth_y_label(!is.null(call_threshold))
   p_smooth = ggplot2::ggplot(smooth_df, ggplot2::aes(
     x = .data$position, y = .data$mean_prob, colour = .data$carrier_status,
     group = interaction(.data$carrier_status, .data$region, .data$mod_code)

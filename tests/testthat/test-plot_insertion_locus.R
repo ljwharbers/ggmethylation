@@ -228,11 +228,11 @@ test_that("call_threshold gives binary calls and a fraction-methylated panel", {
   # Inserted bases are all called methylated: their line is exactly 1.
   mid = sm[sm$x >= 1000 & sm$x <= 1049, ]
   expect_true(nrow(mid) > 0L && all(abs(mid$y - 1) < 1e-8))
-  expect_equal(p[[2L]]$scales$get_scales("y")$name, "Fraction methylated")
+  expect_equal(p[[2L]]$scales$get_scales("y")$name, "Fraction\nmethylated")
 
   # The continuous panel averages the raw probabilities instead.
   p_cont = plot_insertion_locus(md, locus)
-  expect_equal(p_cont[[2L]]$scales$get_scales("y")$name, "Mean mod. prob.")
+  expect_equal(p_cont[[2L]]$scales$get_scales("y")$name, "Mean modification\nprobability")
   expect_s3_class(p_cont[[1L]]$scales$get_scales("colour"), "ScaleContinuous")
 
   # Ambiguous calls get their own colour.
