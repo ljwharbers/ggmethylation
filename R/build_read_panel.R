@@ -169,91 +169,97 @@
 # @return data.frame with x, y, polygon_id, sa_chrom, lane, vcf_validated
 #   columns, or a 0-row data.frame if no read has a marker.
 .make_sa_overlay_polygons = function(reads, arrow_w, half_height) {
+  empty = data.frame(
+    x = numeric(0), y = numeric(0), polygon_id = character(0),
+    sa_chrom = character(0), lane = numeric(0),
+    vcf_validated = logical(0),
+    stringsAsFactors = FALSE
+  )
   reads = .with_sa_sides(reads)
-  sa_reads = if ("sa_side" %in% names(reads)) {
-    reads[!is.na(reads$sa_side), , drop = FALSE]
+  if (!("sa_side" %in% names(reads))) return(empty)
+  sa_reads = reads[!is.na(reads$sa_side), , drop = FALSE]
+  if (nrow(sa_reads) == 0L) return(empty)
+
+  # One candidate marker per read and flank (read by read, left first); keep
+  # the flanks in `sa_side`, the left one only on a read's first segment and
+  # the right one only on its last.
+  # isTRUE() per element of a column (FALSE for NA and non-logical values).
+  flag_true = function(col, rows) {
+    v = sa_reads[[col]][rows]
+    if (is.logical(v)) v %in% TRUE else rep(FALSE, length(rows))
   }
-  if (is.null(sa_reads) || nrow(sa_reads) == 0L) {
-    return(data.frame(
-      x = numeric(0), y = numeric(0), polygon_id = character(0),
-      sa_chrom = character(0), lane = numeric(0),
-      vcf_validated = logical(0),
-      stringsAsFactors = FALSE
-    ))
+  ri   = rep(seq_len(nrow(sa_reads)), each = 2L)
+  side = rep(c("left", "right"), nrow(sa_reads))
+  sa_side = sa_reads$sa_side[ri]
+  keep = sa_side == side | sa_side == "both"
+  if ("is_first_segment" %in% names(sa_reads)) {
+    keep = keep & (side != "left" | flag_true("is_first_segment", ri))
   }
+  if ("is_last_segment" %in% names(sa_reads)) {
+    keep = keep & (side != "right" | flag_true("is_last_segment", ri))
+  }
+  ri   = ri[keep]
+  side = side[keep]
+  m = length(ri)
+  if (m == 0L) return(empty)
 
-  poly_list = vector("list", 2L * nrow(sa_reads))
-  pid_counter = 0L
+  s  = sa_reads$start[ri]
+  e  = sa_reads$end[ri]
+  ln = sa_reads$lane[ri]
+  hh = half_height
+  aw = pmin(arrow_w, e - s)
+  lo = ln - hh
+  hi = ln + hh
 
-  for (i in seq_len(nrow(sa_reads))) {
-    r  = sa_reads[i, , drop = FALSE]
-    s  = r$start
-    e  = r$end
-    ln = r$lane
-    hh = half_height
-    st = r$strand
+  # On the arrowhead end (right for "+", left otherwise) a triangle matching
+  # the arrowhead; on the other end a small rectangle tab. Both extend outward
+  # from the read end. One row of vertices per marker (triangles use 3).
+  arrow_side = ifelse(sa_reads$strand[ri] %in% "+", "right", "left")
+  tri   = side == arrow_side
+  right = side == "right"
+  xs = cbind(s - aw, s, s, s - aw)
+  ys = cbind(lo, lo, hi, hi)
+  xs[right, ] = cbind(e, e + aw, e + aw, e)[right, ]
+  xs[tri & right, ] = cbind(e, e + aw, e, e)[tri & right, ]
+  ys[tri & right, ] = cbind(lo, ln, hi, hi)[tri & right, ]
+  xs[tri & !right, ] = cbind(s - aw, s, s, s)[tri & !right, ]
+  ys[tri & !right, ] = cbind(ln, lo, hi, hi)[tri & !right, ]
+  n_verts = ifelse(tri, 3L, 4L)
+  vert = t(col(xs) <= n_verts)
+  x = t(xs)[vert]
+  storage.mode(x) = typeof(c(s[0L], e[0L], aw[0L]))
+  y = t(ys)[vert]
+  storage.mode(y) = typeof(c(lo[0L], ln[0L]))
 
-    read_len = e - s
-    aw = min(arrow_w, read_len)
-
-    sides = if (r$sa_side == "both") c("left", "right") else r$sa_side
-    if ("is_first_segment" %in% names(r) && !isTRUE(r$is_first_segment)) {
-      sides = setdiff(sides, "left")
-    }
-    if ("is_last_segment" %in% names(r) && !isTRUE(r$is_last_segment)) {
-      sides = setdiff(sides, "right")
-    }
-
-    # Arrowhead side depends on strand
-    arrow_side = if (st == "+") "right" else "left"
-
-    for (side in sides) {
-      pid_counter = pid_counter + 1L
-      pid = paste0("sa_", pid_counter)
-
-      if (side == arrow_side) {
-        # Triangle matching the arrowhead shape
-        if (side == "right") {
-          xs = c(e, e + aw, e)
-          ys = c(ln - hh, ln, ln + hh)
-        } else {
-          xs = c(s - aw, s, s)
-          ys = c(ln, ln - hh, ln + hh)
-        }
-      } else {
-        # Small rectangle tab on the non-arrowhead side, extending outward
-        if (side == "left") {
-          xs = c(s - aw, s, s, s - aw)
-          ys = c(ln - hh, ln - hh, ln + hh, ln + hh)
-        } else {
-          xs = c(e, e + aw, e + aw, e)
-          ys = c(ln - hh, ln - hh, ln + hh, ln + hh)
-        }
-      }
-
-      flank_flag = paste0("vcf_validated_", side)
-      validated = if (flank_flag %in% names(r)) {
-        isTRUE(r[[flank_flag]])
-      } else {
-        "vcf_validated" %in% names(r) && isTRUE(r$vcf_validated)
-      }
-      partner = r[[paste0("sa_chrom_", side)]]
-      if (is.na(partner) && "sa_chrom" %in% names(r)) partner = r$sa_chrom
-      poly_list[[pid_counter]] = data.frame(
-        x             = xs,
-        y             = ys,
-        polygon_id    = pid,
-        sa_chrom      = partner,
-        lane          = ln,
-        vcf_validated = validated,
-        stringsAsFactors = FALSE
-      )
+  # The flank's partner (falling back to the read's sa_chrom) and the flank's
+  # VCF match (falling back to the read's overall flag).
+  partner = sa_reads$sa_chrom_left[ri]
+  partner[right] = sa_reads$sa_chrom_right[ri][right]
+  if ("sa_chrom" %in% names(sa_reads)) {
+    fill = is.na(partner)
+    partner[fill] = sa_reads$sa_chrom[ri][fill]
+  }
+  validated = logical(m)
+  for (sd in c("left", "right")) {
+    on = side == sd
+    flank_flag = paste0("vcf_validated_", sd)
+    if (flank_flag %in% names(sa_reads)) {
+      validated[on] = flag_true(flank_flag, ri[on])
+    } else if ("vcf_validated" %in% names(sa_reads)) {
+      validated[on] = flag_true("vcf_validated", ri[on])
     }
   }
 
-  out = do.call(rbind, poly_list[seq_len(pid_counter)])
-  rownames(out) = NULL
-  out
+  idx = rep(seq_len(m), n_verts)
+  data.frame(
+    x             = x,
+    y             = y,
+    polygon_id    = paste0("sa_", idx),
+    sa_chrom      = partner[idx],
+    lane          = ln[idx],
+    vcf_validated = validated[idx],
+    stringsAsFactors = FALSE
+  )
 }
 
 #' Build a ggplot2 read-level methylation panel
@@ -288,8 +294,6 @@
 #' @param group_colours Colours per group as accepted by [plot_methylation()]
 #'   (named, unnamed or NULL); resolved over the group levels by the same
 #'   rule as the smooth and delta panels.
-#' @param show_x_axis Logical. When `FALSE` (default), x-axis text and ticks
-#'   are hidden. Set to `TRUE` for the bottom-most read panel.
 #' @param variant_overlay A list returned by [build_variant_overlay()], or `NULL`.
 #'   When non-NULL, SNV point marks, SV spans, and BND position markers are drawn
 #'   on the read panel.
@@ -321,7 +325,6 @@ build_read_panel = function(data,
                              colour_strand,
                              strand_colours,
                              group_colours,
-                             show_x_axis        = FALSE,
                              variant_overlay    = NULL,
                              show_cigar         = FALSE,
                              min_indel_size     = 50L,
@@ -528,15 +531,12 @@ build_read_panel = function(data,
                                                            angle = 90))
   }
 
-  if (!show_x_axis) {
-    p = p +
-      ggplot2::theme(
-        axis.text.x  = ggplot2::element_blank(),
-        axis.ticks.x = ggplot2::element_blank()
-      )
-  }
-
-  p
+  # The smooth panel below carries the x axis.
+  p +
+    ggplot2::theme(
+      axis.text.x  = ggplot2::element_blank(),
+      axis.ticks.x = ggplot2::element_blank()
+    )
 }
 
 # Add a zero-area polygon (three identical vertices on an existing vertex, so

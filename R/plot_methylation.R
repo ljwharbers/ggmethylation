@@ -102,7 +102,9 @@
 #'   group, so group order is fixed). Default NULL uses `"start"` when
 #'   ungrouped or `c("start", "group", "mean_mod_prob")` when grouped.
 #'   `mean_mod_prob` is the per-read mean modification probability, or the
-#'   per-read fraction of methylated calls when `call_threshold` is set.
+#'   per-read fraction of methylated calls when `call_threshold` is set. With
+#'   several modification codes (e.g. `mod_code = c("m", "h")`) it is one
+#'   mean over all of a read's calls, every code pooled, not a mean per code.
 #' @param colour_low Colour for low modification probability (default
 #'   `"#BDBDBD"`).
 #' @param colour_high Colour for high modification probability (default
@@ -383,7 +385,6 @@ plot_methylation = function(data, sort_by = NULL,
       colour_strand      = colour_strand,
       strand_colours     = strand_colours,
       group_colours      = resolved_colours,
-      show_x_axis        = FALSE,
       variant_overlay    = build_variant_overlay(s, variants),
       show_cigar         = show_cigar,
       min_indel_size     = min_indel_size,
