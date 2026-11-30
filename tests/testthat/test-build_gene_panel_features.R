@@ -61,3 +61,64 @@ test_that("a coding transcript whose CDS lies outside the view keeps UTR-height 
   expect_equal(rects$xmax, 5000)
   expect_equal(rects$half, 0.15)
 })
+
+test_that("a view inside an intron gets a strand arrow at the visible midpoint", {
+  # Exons 1000-1100 and 9000-9100; the view 4000-6000 lies inside the intron.
+  ann = .gp_ann(1000L, 9100L, exon_start = c(1000L, 9000L), exon_end = c(1100L, 9100L))
+  arrows = .gp_arrows(build_gene_panel(ann, region_start = 4000L, region_end = 6000L))
+  expect_equal(nrow(arrows), 1L)
+  expect_equal(arrows$x, 5000)
+  expect_gt(arrows$xend, 5000)
+  expect_lte(arrows$xend, 6000)
+  expect_equal(arrows$colour, "black")
+
+  ann$transcripts$strand = "-"
+  arrows = .gp_arrows(build_gene_panel(ann, region_start = 4000L, region_end = 6000L))
+  expect_equal(arrows$x, 5000)
+  expect_lt(arrows$xend, 5000)
+  expect_gte(arrows$xend, 4000)
+})
+
+test_that("strand arrows stay inside the intron, clear of the exon boxes", {
+  # Intron 2001-2999 between exons 1000-2000 and 3000-5000.
+  ann = .gp_ann(1000L, 5000L, exon_start = c(1000L, 3000L), exon_end = c(2000L, 5000L))
+  arrows = .gp_arrows(build_gene_panel(ann, region_start = 1000L, region_end = 5000L))
+  expect_equal(nrow(arrows), 1L)
+  expect_equal(arrows$x, 2500)
+  expect_gt(arrows$xend, 2500)
+  expect_lt(arrows$xend, 3000)
+  expect_equal(arrows$colour, "black")
+})
+
+test_that("the minimum intron width for an arrow scales with the view", {
+  # A 99 bp intron in a 300 bp view is a third of the panel: it gets an arrow.
+  ann = .gp_ann(1000L, 1300L, exon_start = c(1000L, 1201L), exon_end = c(1100L, 1300L))
+  arrows = .gp_arrows(build_gene_panel(ann, region_start = 1000L, region_end = 1300L))
+  expect_equal(nrow(arrows), 1L)
+  expect_equal(arrows$x, 1150.5)
+  expect_gt(arrows$xend, 1150.5)
+  expect_lt(arrows$xend, 1201)
+
+  # The same intron in a 100 kb view is too narrow for an arrow in the gap.
+  arrows = .gp_arrows(build_gene_panel(ann, region_start = 1000L, region_end = 101000L))
+  expect_false(any(arrows$colour == "black"))
+})
+
+test_that("a transcript without a visible intron gets a white arrow on its box", {
+  # Single-exon transcript 1000-5000 covered by its box: a black arrow would
+  # be invisible, so the arrow is drawn in white on the box.
+  ann = .gp_ann(1000L, 5000L, exon_start = 1000L, exon_end = 5000L, strand = "-")
+  arrows = .gp_arrows(build_gene_panel(ann, region_start = 1000L, region_end = 5000L))
+  expect_equal(nrow(arrows), 1L)
+  expect_equal(arrows$colour, "white")
+  expect_lt(arrows$xend, arrows$x)
+  ends = c(arrows$x, arrows$xend)
+  expect_true(all(ends > 1000 & ends < 5000))
+
+  # A view inside one exon of a multi-exon transcript: same.
+  ann = .gp_ann(1000L, 9000L, exon_start = c(1000L, 6000L), exon_end = c(5000L, 9000L))
+  arrows = .gp_arrows(build_gene_panel(ann, region_start = 2000L, region_end = 4000L))
+  expect_equal(nrow(arrows), 1L)
+  expect_equal(arrows$colour, "white")
+  expect_gt(arrows$xend, arrows$x)
+})

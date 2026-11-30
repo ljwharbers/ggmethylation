@@ -17,6 +17,10 @@
 #' genes still show their exon/CDS/UTR boxes rather than just a thin intron
 #' line.
 #'
+#' Strand arrows sit in the visible part of each intron (introns come from the
+#' unclipped exons, so a view inside an intron still gets one); a transcript
+#' with no visible intron gets a white arrow on its widest visible exon.
+#'
 #' @param annotations A `gene_annotations` object from [read_annotations()].
 #'   A warning is issued when its `region` does not overlap
 #'   `region_start`-`region_end` (the chromosome cannot be checked here).
@@ -170,46 +174,49 @@ build_gene_panel = function(annotations, region_start, region_end,
     utr_df = do.call(rbind, utr_parts)
   }
 
-  # --- Build strand arrow data (placed at intron midpoints) ---
+  # --- Build strand arrow data ---
+  # Introns come from the unclipped exons, so a view that lies inside an
+  # intron still gets an arrow. Each arrow starts at the midpoint of the
+  # visible part of an intron and stays inside it (clear of the black boxes,
+  # where a black arrow cannot be seen). Widths are relative to the view: a
+  # visible intron needs at least 3% of the view width, and an arrow is at
+  # most 3% of the view and 40% of the visible intron long. A transcript with
+  # no such intron in view (a single-exon gene, a view inside one exon) gets
+  # one white arrow centred on its widest visible exon instead.
+  view_w      = region_end - region_start
+  min_arrow_w = 0.03 * view_w
   arrow_df = do.call(rbind, lapply(seq_len(nrow(transcripts_df)), function(i) {
     tx       = transcripts_df[i, ]
-    tx_exons = exons_joined[exons_joined$tx_id == tx$tx_id, , drop = FALSE]
+    tx_exons = annotations$exons[annotations$exons$tx_id == tx$tx_id, , drop = FALSE]
     if (nrow(tx_exons) == 0L) return(NULL)
+    if (!tx$strand %in% c("+", "-")) return(NULL)
     tx_exons = tx_exons[order(tx_exons$exon_start), , drop = FALSE]
+    dir      = if (tx$strand == "-") -1 else 1
 
-    # Build intron intervals from gaps between exons
-    intron_starts = tx_exons$exon_end[-nrow(tx_exons)] + 1L
-    intron_ends   = tx_exons$exon_start[-1L] - 1L
-    intron_widths = intron_ends - intron_starts
-
-    # Also consider full span if single exon
-    if (length(intron_starts) == 0L) {
-      width = tx$tx_end - tx$tx_start
-      if (width < 200L) return(NULL)
-      intron_starts = tx$tx_start
-      intron_ends   = tx$tx_end
-      intron_widths = width
+    # Gaps between consecutive exons (running maximum of the exon ends, in
+    # case exons overlap), clipped to the view
+    prev_end = cummax(tx_exons$exon_end)[-nrow(tx_exons)]
+    gap_from = pmax(prev_end + 1L, region_start)
+    gap_to   = pmin(tx_exons$exon_start[-1L] - 1L, region_end)
+    gap_w    = gap_to - gap_from
+    keep     = gap_w > min_arrow_w
+    if (any(keep)) {
+      mid = (gap_from[keep] + gap_to[keep]) / 2
+      len = pmin(min_arrow_w, 0.4 * gap_w[keep])
+      return(data.frame(x = mid, xend = mid + dir * len,
+                        y = tx$row, yend = tx$row, colour = "black"))
     }
 
-    wide_introns = intron_widths > 200L
-    if (!any(wide_introns)) return(NULL)
-
-    positions = (intron_starts[wide_introns] + intron_ends[wide_introns]) / 2L
-    # Filter arrows whose midpoints are outside the view
-    in_view   = positions >= region_start & positions <= region_end
-    if (!any(in_view)) return(NULL)
-    positions  = positions[in_view]
-    arrow_len  = pmax(200L, (intron_ends[wide_introns][in_view] -
-                              intron_starts[wide_introns][in_view]) * 0.05)
-
-    # Clamp arrow tips to the region like the rest of the geometry
-    if (tx$strand == "+") {
-      data.frame(x = positions, xend = pmin(positions + arrow_len, region_end),
-                 y = tx$row, yend = tx$row)
-    } else {
-      data.frame(x = positions, xend = pmax(positions - arrow_len, region_start),
-                 y = tx$row, yend = tx$row)
-    }
+    # No visible intron wide enough: a white arrow on the widest visible exon
+    box_from = pmax(tx_exons$exon_start, region_start)
+    box_to   = pmin(tx_exons$exon_end, region_end)
+    box_w    = box_to - box_from
+    j        = which.max(box_w)
+    if (length(j) == 0L || box_w[j] <= min_arrow_w) return(NULL)
+    mid = (box_from[j] + box_to[j]) / 2
+    len = min(min_arrow_w, 0.4 * box_w[j])
+    data.frame(x = mid - dir * len / 2, xend = mid + dir * len / 2,
+               y = tx$row, yend = tx$row, colour = "white")
   }))
 
   # --- Assemble plot ---
@@ -305,20 +312,22 @@ build_gene_panel = function(annotations, region_start, region_end,
       panel.grid   = ggplot2::element_blank()
     )
 
-  # --- Add strand arrows ---
+  # --- Add strand arrows (black in introns, white on boxes) ---
   if (!is.null(arrow_df) && nrow(arrow_df) > 0L) {
-    p = p + ggplot2::geom_segment(
-      data = arrow_df,
-      ggplot2::aes(
-        x = .data$x, xend = .data$xend,
-        y = .data$y, yend = .data$yend
-      ),
-      arrow    = ggplot2::arrow(
-        length = ggplot2::unit(0.15, "cm"), type = "open"
-      ),
-      colour    = "black",
-      linewidth = 0.4
-    )
+    for (arrow_colour in intersect(c("black", "white"), arrow_df$colour)) {
+      p = p + ggplot2::geom_segment(
+        data = arrow_df[arrow_df$colour == arrow_colour, , drop = FALSE],
+        ggplot2::aes(
+          x = .data$x, xend = .data$xend,
+          y = .data$y, yend = .data$yend
+        ),
+        arrow    = ggplot2::arrow(
+          length = ggplot2::unit(0.15, "cm"), type = "open"
+        ),
+        colour    = arrow_colour,
+        linewidth = 0.4
+      )
+    }
   }
 
   # --- X-axis label ---
