@@ -12,3 +12,4 @@
 ^\.github$
 ^\.git$
 ^REVIEW\.md$
+^\.lintr$
