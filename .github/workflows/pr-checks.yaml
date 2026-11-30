@@ -150,3 +150,57 @@ jobs:
             fi
           done
           exit $status
+
+  figures:
+    name: Review figures
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FIG_DIR: review-figures
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          extra-packages: any::pkgload
+
+      - name: Render figures from the synthetic fixture
+        run: Rscript tools/render_review_figures.R "$FIG_DIR"
+
+      - name: Upload figures
+        id: upload
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-figures
+          path: ${{ env.FIG_DIR }}
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: List figures in the job summary
+        if: always()
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          {
+            echo "## Review figures"
+            echo
+            if [ -n "$ARTIFACT_URL" ]; then
+              echo "Download: [review-figures]($ARTIFACT_URL) (kept 14 days)."
+            fi
+            echo
+            if [ -f "$FIG_DIR/figures.tsv" ]; then
+              echo "| File | Status | Warnings |"
+              echo "|---|---|---|"
+              tail -n +2 "$FIG_DIR/figures.tsv" |
+                awk -F'\t' '{ printf "| `%s` | %s | %s |\n", $1, $2, $3 }'
+            else
+              echo "No figure list was written: the script stopped early, see the job log."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
