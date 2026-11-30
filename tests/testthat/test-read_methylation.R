@@ -87,6 +87,46 @@ test_that("numeric arguments are validated", {
   expect_gt(nrow(md$reads), 0L)
 })
 
+test_that("integer arguments must be whole numbers in the integer range", {
+  int_max = format(.Machine$integer.max)
+  # Used to pass the check, become NA in as.integer() and fail in the filter
+  # with "missing value where TRUE/FALSE needed".
+  expect_error(read_fixture(min_read_length = 3e9),
+               paste0("`min_read_length` must be a single whole number in \\[0, ",
+                      int_max, "\\]\\."))
+  # Used to be truncated to 20 silently.
+  expect_error(read_fixture(min_mapq = 20.5),
+               paste0("`min_mapq` must be a single whole number in \\[0, ", int_max, "\\]\\."))
+  # Used to give a raw set.seed() error.
+  expect_error(read_fixture(seed = 1e10), "`seed` must be a single whole number in \\[-")
+  expect_error(read_fixture(seed = 1.5), "`seed` must be a single whole number")
+  # Whole doubles are still fine and give the same result as integers.
+  expect_identical(read_fixture(min_mapq = 10, min_read_length = 1500, seed = 2,
+                                max_reads = 10),
+                   read_fixture(min_mapq = 10L, min_read_length = 1500L, seed = 2L,
+                                max_reads = 10L))
+})
+
+test_that("snv$position must be a whole number", {
+  # Used to be truncated to 3000 silently.
+  expect_error(read_fixture(snv = list(position = 3000.7, ref = "A", alt = "G")),
+               "`snv\\$position` must be a single whole number")
+  expect_error(read_fixture(snv = list(position = "3000", ref = "A", alt = "G")),
+               "`snv\\$position` must be a single whole number")
+  md = read_fixture(snv = list(position = 3000, ref = "A", alt = "G"))
+  expect_identical(md$snv_position, 3000L)
+})
+
+test_that("mod_code is checked by the shared character check", {
+  msg = "`mod_code` must be a non-empty character vector without NAs or empty strings\\."
+  expect_error(read_fixture(mod_code = character(0)), msg)
+  expect_error(read_fixture(mod_code = c("m", NA)), msg)
+  expect_error(read_fixture(mod_code = ""), msg)
+  expect_error(read_fixture(mod_code = 1), msg)
+  # A factor is still taken as its labels, and repeats are dropped.
+  expect_identical(read_fixture(mod_code = factor(c("m", "h", "m")))$mod_code, c("m", "h"))
+})
+
 test_that("bam must be a single existing file", {
   expect_error(read_methylation(c(fixture_bam(), fixture_bam()), fixture_region),
                "`bam` must be a single non-empty character string")

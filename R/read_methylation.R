@@ -28,8 +28,10 @@
 #'   are allowed. A contig that is not in the BAM header is an error (check
 #'   the naming, e.g. `chr1` vs `1`); a region without reads gives a warning
 #'   and an empty object.
-#' @param mod_code Character. Modification code from the MM tag (default `"m"`
-#'   for 5-methylcytosine).
+#' @param mod_code Character vector. Modification code(s) from the MM tag
+#'   (default `"m"` for 5-methylcytosine), without `NA` or empty strings; a
+#'   numeric ChEBI code is given as a string (e.g. `"76792"`). A factor is
+#'   taken as its labels; repeated codes are dropped.
 #' @param group_tag Character or NULL. Two-character BAM tag used to group
 #'   reads (e.g. `"HP"` for haplotype, `"RG"` for read group). NULL disables
 #'   grouping.
@@ -40,8 +42,8 @@
 #'   by the base they carry at an SNV instead of by a BAM tag: reads with the
 #'   `ref` base form group `"REF"`, reads with `alt` form `"ALT"`, and all
 #'   other reads are dropped. `ref` and `alt` must be different bases from
-#'   A, C, G, T and `position` must lie inside `region`. Cannot be combined
-#'   with `group_tag`.
+#'   A, C, G, T and `position` must be a whole number inside `region`.
+#'   Cannot be combined with `group_tag`.
 #' @param max_reads Integer. Maximum number of reads to return (default 200):
 #'   a whole number >= 1, or `Inf` for no cap. If more reads overlap the
 #'   region, a random subset is kept (see `seed`).
@@ -51,8 +53,8 @@
 #'   unphased reads) are **dropped** (with a warning and an empty object when
 #'   no read with a group is left). When `FALSE` (default), one global cap
 #'   is applied to all reads.
-#' @param min_mapq Integer. Minimum mapping quality (MAPQ) threshold
-#'   (default \code{0L}, no filtering). Reads with MAPQ below this value,
+#' @param min_mapq Integer. Minimum mapping quality (MAPQ) threshold, a
+#'   whole number >= 0 (default \code{0L}, no filtering). Reads with MAPQ below this value,
 #'   or with missing MAPQ, are excluded before MM/ML parsing.
 #' @param strand_filter Character vector or `NULL`. Which strands to include.
 #'   One or both of \code{"+"} and \code{"-"} (default \code{c("+", "-")},
@@ -60,7 +62,7 @@
 #'   \code{"-"} alone to restrict to a single strand. Anything else (another
 #'   value, `NA`, an empty vector) is an error.
 #' @param min_read_length Integer. Minimum read length in reference-space
-#'   base pairs (default \code{0L}, no filtering). Reads shorter than this
+#'   base pairs, a whole number >= 0 (default \code{0L}, no filtering). Reads shorter than this
 #'   value are excluded before MM/ML parsing.
 #' @param drop_na_group Logical. When `TRUE` and `group_tag` is set, reads
 #'   where the tag is absent (i.e. group is `NA`) are removed before
@@ -72,7 +74,8 @@
 #' @param include_qc_fail Logical. When `TRUE`, alignments flagged as not
 #'   passing quality controls (FLAG 0x200) are read too. Default `FALSE`
 #'   skips them.
-#' @param seed `NULL` (default) or a single number. When given, downsampling
+#' @param seed `NULL` (default) or a single whole number in the integer
+#'   range (`abs(seed) <= .Machine$integer.max`). When given, downsampling
 #'   uses `set.seed(seed)` so the same reads are picked on every call, and the
 #'   caller's random number stream is restored afterwards. With `NULL`,
 #'   downsampling draws from the current random number stream.
@@ -166,12 +169,8 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
                              include_qc_fail = FALSE,
                              seed = NULL) {
   # --- 1. Validate inputs ---
-  mod_code = as.character(mod_code)          # coerce in case of factor
-  if (length(mod_code) == 0L || anyNA(mod_code) || any(!nzchar(mod_code))) {
-    stop("`mod_code` must be a non-empty character vector of modification codes.",
-         call. = FALSE)
-  }
-  mod_code = unique(mod_code)                # drop accidental duplicates
+  if (is.factor(mod_code)) mod_code = as.character(mod_code)
+  mod_code = unique(.check_character(mod_code, "mod_code"))  # drop accidental duplicates
 
   .check_string(bam, "bam")
   if (!is.null(group_tag)) {
@@ -190,15 +189,17 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   strand_filter = if (is.null(strand_filter)) c("+", "-") else unique(strand_filter)
   max_reads = .check_number(max_reads, "max_reads", min = 1, whole = TRUE,
                             allow_inf = TRUE)
-  .check_number(min_mapq, "min_mapq", min = 0)
-  .check_number(min_read_length, "min_read_length", min = 0)
+  int_max = .Machine$integer.max
+  min_mapq = .check_number(min_mapq, "min_mapq", min = 0, max = int_max, whole = TRUE)
+  min_read_length = .check_number(min_read_length, "min_read_length", min = 0,
+                                  max = int_max, whole = TRUE)
   .check_flag(per_group_downsample, "per_group_downsample")
   .check_flag(drop_na_group, "drop_na_group")
   .check_flag(include_duplicates, "include_duplicates")
   .check_flag(include_qc_fail, "include_qc_fail")
-  if (!is.null(seed)) .check_number(seed, "seed", min = -Inf)
-  min_mapq = as.integer(min_mapq)
-  min_read_length = as.integer(min_read_length)
+  if (!is.null(seed)) {
+    seed = .check_number(seed, "seed", min = -int_max, max = int_max, whole = TRUE)
+  }
   gr = region_to_granges(region)
   snv = .check_snv(snv, gr)
   validate_bam_index(bam)
@@ -342,7 +343,6 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   snv = as.list(snv)
   ok = all(c("position", "ref", "alt") %in% names(snv)) &&
     all(lengths(snv[c("position", "ref", "alt")]) == 1L) &&
-    !is.na(suppressWarnings(as.integer(snv$position))) &&
     is.character(snv$ref) && is.character(snv$alt) &&
     !anyNA(c(snv$ref, snv$alt)) &&
     all(nchar(c(snv$ref, snv$alt)) == 1L)
@@ -358,7 +358,8 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   if (ref == alt) {
     stop("`snv$ref` and `snv$alt` must differ.", call. = FALSE)
   }
-  position = as.integer(snv$position)
+  position = .check_number(snv$position, "snv$position", min = 1,
+                           max = .Machine$integer.max, whole = TRUE)
   if (!is.null(gr) &&
         (position < GenomicRanges::start(gr) || position > GenomicRanges::end(gr))) {
     stop("`snv$position` (", position, ") is outside the region ",
