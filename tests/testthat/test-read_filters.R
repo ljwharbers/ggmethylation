@@ -35,6 +35,15 @@ test_that("per_group_downsample caps every group and drops ungrouped reads", {
   expect_equal(nrow(global$reads), 5L)
 })
 
+test_that("a max_reads beyond the integer range means no cap", {
+  expect_equal(nrow(read_all(max_reads = 1e10)$reads),
+               nrow(read_all(max_reads = Inf)$reads))
+  expect_equal(nrow(read_all(group_tag = "HP", max_reads = 1e10,
+                             per_group_downsample = TRUE)$reads),
+               nrow(read_all(group_tag = "HP", max_reads = Inf,
+                             per_group_downsample = TRUE)$reads))
+})
+
 test_that("per_group_downsample is ignored for ungrouped data", {
   md = read_all(max_reads = 7, per_group_downsample = TRUE, seed = 1)
   expect_equal(nrow(md$reads), 7L)

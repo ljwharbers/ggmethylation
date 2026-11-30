@@ -20,6 +20,9 @@ test_that(".check_number handles infinite values and whole numbers", {
   expect_identical(.check_number(Inf, "x", allow_inf = TRUE), Inf)
   expect_identical(.check_number(4, "x", whole = TRUE), 4L)
   expect_identical(.check_number(Inf, "x", whole = TRUE, allow_inf = TRUE), Inf)
+  # Beyond the integer range the value stays a double instead of becoming NA
+  expect_identical(.check_number(1e10, "x", whole = TRUE), 1e10)
+  expect_identical(.check_number(-1e10, "x", whole = TRUE), -1e10)
   expect_error(.check_number(2.5, "x", min = 1, whole = TRUE),
                "`x` must be a single whole number >= 1\\.")
 })
