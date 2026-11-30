@@ -139,6 +139,9 @@ test_that("an unclipped alignment or an overlapping partner has no side", {
   expect_equal(cols$sa_chrom, "chr1")  # still recorded as the first partner
   # both ends clipped, partner contains this alignment in the read
   expect_true(is.na(sides("50S550M400S", "+", "chr7,5000,+,1000M,60,0;")$side))
+  # both ends clipped, an SA CIGAR without clips (a 400-base "read" against
+  # this 1000-base one) is on another axis
+  expect_true(is.na(sides("30S570M400S", "+", "chr7,5000,+,400M,60,0;")$side))
 })
 
 test_that("malformed SA entries are skipped or left without a side", {

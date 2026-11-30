@@ -397,8 +397,9 @@ detect_clip_side = function(cigar) {
 # alignment in read space means at its read-3' end, which is the reference
 # right flank on the plus strand and the left flank on the minus strand. An
 # entry that is neither clearly downstream nor upstream (it contains, or is
-# contained in, this alignment), or has an unparseable CIGAR, gets NA. An
-# alignment without clipped ends gets NA for every entry.
+# contained in, this alignment), describes a read of another length, or has
+# an unparseable CIGAR, gets NA. An alignment without clipped ends gets NA
+# for every entry.
 .sa_partner_sides = function(cigar, strand, sa_string) {
   entries = parse_sa_tag(sa_string)
   n = nrow(entries)
@@ -418,7 +419,9 @@ detect_clip_side = function(cigar) {
   if (!is.null(this)) {
     for (i in seq_len(n)) {
       ext = .query_extent(entries$cigar[i], entries$strand[i])
-      if (is.null(ext)) next
+      # A different read length (e.g. an SA CIGAR without its clips) is not
+      # on the same axis.
+      if (is.null(ext) || ext$qlen != this$qlen) next
       if (ext$start > this$start && ext$end > this$end) {
         out$side[i] = three_prime
         out$gap[i]  = ext$start - this$end

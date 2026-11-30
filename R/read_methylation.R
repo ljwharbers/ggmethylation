@@ -96,8 +96,9 @@
 #'       a partner downstream in the read joins at the read's 3' end, the
 #'       right flank on the plus strand and the left flank on the minus
 #'       strand. When only one end is clipped, that end is the side. A
-#'       partner that cannot be placed (an unclipped alignment, or an SA
-#'       entry overlapping this alignment in the read) has no side; it still
+#'       partner that cannot be placed (on an unclipped alignment, or, with
+#'       both ends clipped, an SA entry overlapping this alignment in the
+#'       read or whose CIGAR gives another read length) has no side; it still
 #'       counts for `sa_chrom` / `sa_pos` when it is the first entry. With
 #'       several partners on one flank, the one nearest in the read is
 #'       recorded.}
