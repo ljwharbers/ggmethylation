@@ -130,10 +130,13 @@
   c(intersect(mod_code, seen), setdiff(seen, mod_code))
 }
 
-# The codes present in any sample of a multi-sample object, in sample order:
-# the strips of every read panel and the line types of the shared smooth panel.
+# The codes present in any sample of a multi-sample object, in the samples'
+# declared `mod_code` order (then any stray codes): the strips of every read
+# panel and the line types of the shared smooth panel.
 .multi_sample_codes = function(samples) {
-  unique(unlist(lapply(samples, function(s) .present_codes(s$mod_code, s$sites))))
+  declared = unique(unlist(lapply(samples, function(s) s$mod_code)))
+  seen = unique(unlist(lapply(samples, function(s) as.character(s$sites$mod_code))))
+  .present_codes(declared, list(mod_code = seen))
 }
 
 # Smooth panel for a single sample: one line per group (or one overall line),

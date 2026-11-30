@@ -77,6 +77,21 @@ test_that("code strips are laid out alike in every sample", {
   expect_equal(p[[1]]$labels$y, "Strips (top to bottom): m, h")
 })
 
+test_that("the shared strips follow the declared code order", {
+  # Sample A has only h calls: the union must still be m, h (data$mod_code
+  # order), not h, m (order of first appearance).
+  a = ms_md(ms_reads("a1"), ms_sites("a1", 0.8, "h"), c("m", "h"))
+  b = ms_md(ms_reads("b1"), ms_sites("b1", 0.8, c("m", "h")), c("m", "h"))
+  p = plot_methylation(merge_methylation(A = a, B = b), show_supplementary = FALSE)
+  expect_equal(p[[1]]$labels$y, "Strips (top to bottom): m, h")
+  expect_equal(p[[2]]$labels$y, "Strips (top to bottom): m, h")
+  d = site_layer(p[[2]])$data
+  expect_equal(unique(d$.y0[d$mod_code == "m"] - d$lane[d$mod_code == "m"]), -0.35)
+  # The smooth panel's line types list the codes in the same order.
+  lt = p[[3]]$scales$get_scales("linetype")
+  expect_equal(lt$get_limits(), c("m", "h"))
+})
+
 test_that("a single sample keeps the strips of its own codes", {
   # Codes declared but absent from the sites get no strip (as before).
   md = ms_md(ms_reads("r1"), ms_sites("r1", 0.8, "m"), c("m", "h"))
