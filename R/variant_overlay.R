@@ -92,17 +92,19 @@ extract_variant_bases = function(reads, sequences, cigars, variants) {
 }
 
 # Query positions of the reference positions `targets` in one read, from its
-# CIGAR and alignment start `pos`: vectorised ref_to_seq(). NA where a target
-# has no aligned query base (inside D/N, or outside the M/=/X blocks).
+# CIGAR and alignment start `pos` (1-based, soft clips counted, hard clips
+# not). NA where a target has no aligned query base (inside D/N, or outside
+# the M/=/X blocks).
 .ref_to_query = function(cigar, pos, targets) {
-  dc = decompose_cigar(cigar, pos)
-  dc = dc[dc$type %in% c("M", "=", "X"), , drop = FALSE]
+  ops = .cigar_ops(cigar, pos)
+  m  = which(ops$type %in% c("M", "=", "X"))
   q  = rep(NA_integer_, length(targets))
-  if (nrow(dc) == 0L) return(q)
-  k  = findInterval(targets, dc$ref_start)
+  if (length(m) == 0L) return(q)
+  ref_start = ops$ref_start[m]
+  k  = findInterval(targets, ref_start)
   ok = k > 0L
-  ok[ok] = targets[ok] <= dc$ref_end[k[ok]]
-  q[ok] = dc$query_start[k[ok]] + as.integer(targets[ok] - dc$ref_start[k[ok]])
+  ok[ok] = targets[ok] <= ops$ref_end[m][k[ok]]
+  q[ok] = ops$query_start[m][k[ok]] + as.integer(targets[ok] - ref_start[k[ok]])
   q
 }
 

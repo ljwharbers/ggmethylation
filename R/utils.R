@@ -249,60 +249,48 @@ parse_sa_tag = function(sa_string) {
 #'
 #' @keywords internal
 decompose_cigar = function(cigar, pos) {
-  parsed_cigar = split_cigar(cigar)
-  ops  = parsed_cigar$ops
-  lens = parsed_cigar$lens
-
-  n = length(ops)
-  type        = character(n)
-  ref_start   = rep(NA_integer_, n)
-  ref_end     = rep(NA_integer_, n)
-  query_start = rep(NA_integer_, n)
-  query_end   = rep(NA_integer_, n)
-  op_length   = integer(n)
-
-  ref_offset   = as.integer(pos)
-  query_offset = 1L
-
-  for (i in seq_len(n)) {
-    op  = ops[i]
-    len = lens[i]
-    type[i]      = op
-    op_length[i] = len
-
-    if (op %in% c("M", "=", "X")) {
-      ref_start[i]   = ref_offset
-      ref_end[i]     = ref_offset + len - 1L
-      query_start[i] = query_offset
-      query_end[i]   = query_offset + len - 1L
-      ref_offset     = ref_offset + len
-      query_offset   = query_offset + len
-    } else if (op == "I") {
-      ref_start[i]   = ref_offset  # insertion point
-      query_start[i] = query_offset
-      query_end[i]   = query_offset + len - 1L
-      query_offset   = query_offset + len
-    } else if (op %in% c("D", "N")) {
-      ref_start[i] = ref_offset
-      ref_end[i]   = ref_offset + len - 1L
-      ref_offset   = ref_offset + len
-    } else if (op == "S") {
-      query_start[i] = query_offset
-      query_end[i]   = query_offset + len - 1L
-      query_offset   = query_offset + len
-    } else if (op == "H") {
-      # Hard clip: consumes neither reference nor query
-    }
-  }
-
+  ops = .cigar_ops(cigar, pos)
   data.frame(
-    type        = type,
-    ref_start   = ref_start,
-    ref_end     = ref_end,
-    query_start = query_start,
-    query_end   = query_end,
-    length      = op_length,
+    type        = ops$type,
+    ref_start   = ops$ref_start,
+    ref_end     = ops$ref_end,
+    query_start = ops$query_start,
+    query_end   = ops$query_end,
+    length      = ops$length,
     stringsAsFactors = FALSE
+  )
+}
+
+# The columns of decompose_cigar() as a plain list (no data.frame overhead,
+# for per-read loops). Vectorised over the operations: the reference and
+# query offset before each operation are cumulative sums of the lengths of
+# the operations that consume reference (M, =, X, D, N) or query (M, =, X,
+# I, S) before it. H, P and other operations consume neither and get NA
+# coordinates. An I has `ref_start` = the reference base it precedes.
+.cigar_ops = function(cigar, pos) {
+  parsed = split_cigar(cigar)
+  type = parsed$ops
+  len  = parsed$lens[seq_along(type)]
+  aligned   = type %in% c("M", "=", "X")
+  ref_gap   = type %in% c("D", "N")
+  uses_ref   = aligned | ref_gap
+  uses_query = aligned | type %in% c("I", "S")
+  ref_len   = len * uses_ref
+  query_len = len * uses_query
+  ref_before   = as.integer(pos) + cumsum(ref_len) - ref_len
+  query_before = 1L + cumsum(query_len) - query_len
+  only = function(keep, x) {  # x where keep, else NA (integer, any length)
+    out = rep(NA_integer_, length(keep))
+    out[keep] = x[keep]
+    out
+  }
+  list(
+    type        = type,
+    ref_start   = only(uses_ref | type == "I", ref_before),
+    ref_end     = only(uses_ref, ref_before + len - 1L),
+    query_start = only(uses_query, query_before),
+    query_end   = only(uses_query, query_before + len - 1L),
+    length      = len
   )
 }
 
@@ -337,16 +325,14 @@ cigar_ref_width = function(cigar) {
 #'
 #' @keywords internal
 detect_clip_side = function(cigar) {
-  vapply(cigar, function(cig) {
-    if (is.na(cig) || cig == "*") return(NA_character_)
-    ops   = split_cigar(cig)$ops
-    left  = ops[1] %in% c("S", "H")
-    right = ops[length(ops)] %in% c("S", "H")
-    if (left && right) "both"
-    else if (left)      "left"
-    else if (right)     "right"
-    else                NA_character_
-  }, character(1L), USE.NAMES = FALSE)
+  cigar = as.character(cigar)
+  left  = grepl("^[0-9]*[SH]", cigar)
+  right = grepl("[SH]$", cigar)
+  out = rep(NA_character_, length(cigar))
+  out[left]  = "left"
+  out[right] = "right"
+  out[left & right] = "both"
+  out
 }
 
 # --- Supplementary-alignment partners ----------------------------------------

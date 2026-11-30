@@ -443,12 +443,13 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
 # supplementary flag, first SA partner, clip side and the SA partner per
 # flank (.sa_columns()), plus `.idx` (row index into `bam_data`).
 .bam_reads = function(bam_data) {
+  bam_end = bam_data$pos + cigar_ref_width(bam_data$cigar) - 1L
   reads = data.frame(
     read_name = bam_data$qname,
     start     = bam_data$pos,
-    end       = bam_data$pos + cigar_ref_width(bam_data$cigar) - 1L,
+    end       = bam_end,
     bam_pos   = bam_data$pos,
-    bam_end   = bam_data$pos + cigar_ref_width(bam_data$cigar) - 1L,
+    bam_end   = bam_end,
     strand    = as.character(bam_data$strand),
     stringsAsFactors = FALSE
   )
@@ -492,7 +493,7 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
     keep = keep & reads$strand %in% strand_filter
   }
   if (min_read_length > 0L) {
-    keep = keep & cigar_ref_width(bam_data$cigar[reads$.idx]) >= min_read_length
+    keep = keep & reads$bam_end - reads$bam_pos + 1L >= min_read_length
   }
   if (all(keep)) return(reads)
 
@@ -508,17 +509,17 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   reads[keep, , drop = FALSE]
 }
 
-# "REF" / "ALT" / NA per read, from the base each read carries at `position`.
+# "REF" / "ALT" / NA per read, from the base each read carries at `position`
+# (rows `idx` of `bam_data`). The sequences are converted in one call; each
+# read's CIGAR is walked by .ref_to_query().
 .snv_genotype = function(bam_data, idx, position, ref_base, alt_base) {
-  bases = vapply(idx, function(i) {
-    seq_str = as.character(bam_data$seq[[i]])
-    q_pos = ref_to_seq(bam_data$cigar[i], bam_data$pos[i], position)
-    if (!is.na(q_pos) && q_pos >= 1L && q_pos <= nchar(seq_str)) {
-      toupper(substr(seq_str, q_pos, q_pos))
-    } else {
-      NA_character_
-    }
-  }, character(1L))
+  seqs = as.character(bam_data$seq[idx])
+  q_pos = vapply(seq_along(idx), function(j) {
+    .ref_to_query(bam_data$cigar[idx[j]], bam_data$pos[idx[j]], position)
+  }, integer(1L))
+  ok = !is.na(q_pos) & q_pos >= 1L & q_pos <= nchar(seqs)
+  bases = rep(NA_character_, length(idx))
+  bases[ok] = toupper(substring(seqs[ok], q_pos[ok], q_pos[ok]))
   ifelse(bases == toupper(ref_base), "REF",
          ifelse(bases == toupper(alt_base), "ALT", NA_character_))
 }

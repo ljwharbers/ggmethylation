@@ -141,12 +141,13 @@ parse_mm_ml = function(seq, mm_tag, ml_tag, mod_code, strand, cigar, pos, mn = N
 .query_ref_map = function(dc, seq_len) {
   qlen = max(c(seq_len, dc$query_end), na.rm = TRUE)
   ref = ins_op = rep(NA_integer_, qlen)
-  for (k in which(dc$type %in% c("M", "=", "X"))) {
-    ref[dc$query_start[k]:dc$query_end[k]] = dc$ref_start[k]:dc$ref_end[k]
-  }
-  for (k in which(dc$type == "I")) {
-    ins_op[dc$query_start[k]:dc$query_end[k]] = k
-  }
+  # All aligned (M/=/X) blocks at once: query positions and the reference
+  # positions they align to, as runs of consecutive integers.
+  m = which(dc$type %in% c("M", "=", "X"))
+  ref[sequence(dc$length[m], from = dc$query_start[m])] =
+    sequence(dc$length[m], from = dc$ref_start[m])
+  k = which(dc$type == "I")
+  ins_op[sequence(dc$length[k], from = dc$query_start[k])] = rep(k, dc$length[k])
   list(ref = ref, ins_op = ins_op)
 }
 
