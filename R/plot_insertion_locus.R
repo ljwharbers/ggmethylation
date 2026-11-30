@@ -156,8 +156,10 @@ plot_insertion_locus = function(data, locus,
   # calls.
   region_start = GenomicRanges::start(data$region)
   region_end   = GenomicRanges::end(data$region)
-  lo = max(anchor - flank, region_start)
-  hi = min(anchor + flank - 1L, region_end)
+  # (min/max keep the insertion in view for a hand-built row whose anchor lies
+  # outside the region)
+  lo = min(max(anchor - flank, region_start), anchor)
+  hi = max(min(anchor + flank - 1L, region_end), anchor - 1L)
   if (lo > anchor - flank || hi < anchor + flank - 1L) {
     message(sprintf(paste0("The %d bp flanks were shortened to the region of `data`: ",
                            "showing reference %s:%d-%d, as `data` holds no calls ",
@@ -187,17 +189,17 @@ plot_insertion_locus = function(data, locus,
   # Packed on the drawn (stitched) extent of each read, not its reference
   # span: every carrier's extent includes the insertion block, and the gap
   # leaves room for an arrowhead. A read with nothing drawn gets an empty
-  # extent at the left boundary.
+  # extent at the left boundary. Extents (half-integer) and the gap are
+  # rounded outward to whole bases, as pack_reads() expects.
   ext_lo = tapply(segs_all$start, segs_all$read_name, min)
   ext_hi = tapply(segs_all$end, segs_all$read_name, max)
   extent = function(rd) {
+    has = rd$read_name %in% names(ext_lo)
     data.frame(read_name = rd$read_name,
-               start = unname(ifelse(rd$read_name %in% names(ext_lo),
-                                     ext_lo[rd$read_name], sep1)),
-               end   = unname(ifelse(rd$read_name %in% names(ext_hi),
-                                     ext_hi[rd$read_name], sep1)))
+               start = floor(unname(ifelse(has, ext_lo[rd$read_name], sep1))),
+               end   = ceiling(unname(ifelse(has, ext_hi[rd$read_name], sep1))))
   }
-  lane_gap = max(10, arrow_w)
+  lane_gap = ceiling(max(10, arrow_w))
   is_carrier = reads_packed$carrier_status == "carrier"
   reads_packed$lane[is_carrier] = pack_reads(extent(reads_packed[is_carrier, ]),
                                              gap = lane_gap)
@@ -448,12 +450,13 @@ plot_insertion_locus = function(data, locus,
   left  = left[abs(left - mid) >= min_gap]
   right = right[abs(right + mid_width - mid) >= min_gap]
   # A flank shortened to the region gets breaks as dense as a long one; keep
-  # labels at least 8% of the window apart (from left to right).
+  # labels at least 6% of the window apart (from left to right). At the default
+  # flank this drops labels only for insertions longer than ~630 bp.
   thin = function(b) {
     keep = logical(length(b))
     last = -Inf
     for (i in seq_along(b)) {
-      if (b[i] - last >= 0.08 * total) {
+      if (b[i] - last >= 0.06 * total) {
         keep[i] = TRUE
         last = b[i]
       }

@@ -372,13 +372,21 @@ test_that("the window is clipped to the region of `data` (B3)", {
   # The right flank's axis breaks stay inside the shortened window.
   br = ggplot2::ggplot_build(p[[2L]])$layout$panel_params[[1L]]$x$get_breaks()
   expect_true(all(br[!is.na(br)] <= 1150.5))
-  # A short flank does not crowd its labels: breaks at least 8% of the window
+  # A short flank does not crowd its labels: breaks at least 6% of the window
   # apart.
-  expect_gte(min(diff(sort(br[!is.na(br)]))), 0.08 * 351)
+  expect_gte(min(diff(sort(br[!is.na(br)]))), 0.06 * 351)
   md$region = GenomicRanges::GRanges("chr1", IRanges::IRanges(1L, 1050L))
   p = suppressMessages(plot_insertion_locus(md, locus, show_smoothed = FALSE))
   br = ggplot2::ggplot_build(p)$layout$panel_params[[1L]]$x$get_breaks()
-  expect_gte(min(diff(sort(br[!is.na(br)]))), 0.08 * 301)
+  expect_gte(min(diff(sort(br[!is.na(br)]))), 0.06 * 301)
+
+  # Region starting at the anchor: no left flank, the insertion block starts
+  # the window.
+  md = pil_md()
+  md$region = GenomicRanges::GRanges("chr1", IRanges::IRanges(1000L, 2000L))
+  p = suppressMessages(plot_insertion_locus(md, locus))
+  expect_equal(xr(p[[1L]]), c(999.5, 1249.5))
+  expect_equal(xr(p[[2L]]), c(999.5, 1249.5))
 
   # Clipped on the left: region starts at 950.
   md = pil_md()
@@ -387,6 +395,13 @@ test_that("the window is clipped to the region of `data` (B3)", {
                  "chr1:950-1199")
   expect_equal(xr(p), c(949.5, 1249.5))
   expect_equal(min(layer_of(p, "GeomPolygon")$x), 949.5)
+})
+
+test_that("an unshortened window keeps its flank labels (B3)", {
+  # Default flank with a long insertion: 50 bp breaks are not thinned.
+  ax = .stitched_axis(1000L, 300L, 800L, 1199L)
+  expect_equal(ax$breaks[ax$breaks < 999.5], c(850, 900, 950))
+  expect_equal(ax$breaks[ax$breaks > 1299.5] - 300, c(1000, 1050, 1100, 1150))
 })
 
 # --- B5: lanes are packed on what is drawn ---
