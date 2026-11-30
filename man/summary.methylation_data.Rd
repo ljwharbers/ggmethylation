@@ -17,7 +17,15 @@ elements \code{region} (string), \code{n_reads}, \code{n_sites}, \code{mod_code}
 \code{group_tag}, \code{strand} (data frame of reads per strand), \code{read_length}
 (list of \code{min}, \code{median} and \code{max} aligned length in bp: the reference
 span of each read's full alignment, \code{NA} without reads), \code{groups}
-(per-group data frame or \code{NULL}) and \code{overall_mean_mod_prob}.
+(per-group data frame with \code{group}, \code{n_reads}, \code{mean_mod_prob} and
+\code{median_mod_prob}, or \code{NULL}) and \code{overall_mean_mod_prob} (mean
+modification probability over all sites, \code{NA} without sites).
+
+With more than one modification code (e.g. \code{mod_code = c("m", "h")})
+the probabilities of different modifications are not pooled:
+\code{overall_mean_mod_prob} is a numeric vector with one mean per code,
+named by code, and \code{groups} has one row per group and code, with an
+extra \code{mod_code} column after \code{group}. A code without sites gets \code{NA}.
 }
 \description{
 Computes summary statistics without printing them; printing the result

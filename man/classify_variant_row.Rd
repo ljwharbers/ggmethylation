@@ -35,6 +35,14 @@ Internal helper used by \code{\link[=read_variants]{read_variants()}} to classif
 type and derive \code{end}, \code{mate_chrom}, and \code{mate_pos}.
 }
 \details{
+A symbolic ALT \verb{<DEL>}, \verb{<DUP>} or \verb{<INV>}, also with a subtype such as
+\verb{<DUP:TANDEM>} or \verb{<DEL:ME:ALU>}, gives type \code{"DEL"}, \code{"DUP"} or \code{"INV"}.
+So does a sequence-resolved record (alleles written out, as pbsv and
+Sniffles2 do) with INFO \code{SVTYPE} \code{DEL}, \code{DUP} or \code{INV} and an \code{END} (or
+\code{SVLEN}) at least 50 bp past \code{POS}. Their \code{end} is INFO \code{END}, else
+\code{POS + abs(SVLEN)}. As in the VCF, \code{POS} is the padding base before the
+event, so the event spans \code{POS + 1} to \code{end}.
+
 Short variants are typed from the allele lengths: \code{"SNV"} (1 vs 1 base),
 \code{"MNV"} (equal lengths > 1), \code{"insertion"} (REF shorter than ALT) or
 \code{"deletion"} (REF longer than ALT). A spanning-deletion ALT (\code{"*"}), like an

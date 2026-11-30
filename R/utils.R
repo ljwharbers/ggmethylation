@@ -130,52 +130,6 @@ split_cigar = function(cigar) {
   )
 }
 
-#' Map a reference position to a query (read) position via CIGAR
-#'
-#' Walks the CIGAR string to find the 1-based query position that corresponds
-#' to a given 1-based reference position. Returns `NA` if the position falls
-#' in a deletion, is not covered by the read, or is in a soft/hard clip.
-#'
-#' @param cigar Character. A CIGAR string (e.g., `"5S10M2D3M"`).
-#' @param ref_start Integer. The 1-based reference position of the first
-#'   aligned base (the BAM POS field).
-#' @param target_ref_pos Integer. The 1-based reference position to look up.
-#'
-#' @return Integer. The 1-based query position, or `NA_integer_`.
-#'
-#' @keywords internal
-ref_to_seq = function(cigar, ref_start, target_ref_pos) {
-  parsed_cigar = split_cigar(cigar)
-  ops  = parsed_cigar$ops
-  lens = parsed_cigar$lens
-
-  q_pos = 1L
-  r_pos = ref_start
-
-  for (i in seq_along(ops)) {
-    op  = ops[i]
-    len = lens[i]
-
-    if (op %in% c("M", "=", "X")) {
-      if (target_ref_pos >= r_pos && target_ref_pos < r_pos + len) {
-        return(q_pos + (target_ref_pos - r_pos))
-      }
-      q_pos = q_pos + len
-      r_pos = r_pos + len
-    } else if (op %in% c("D", "N")) {
-      if (target_ref_pos >= r_pos && target_ref_pos < r_pos + len) {
-        return(NA_integer_)
-      }
-      r_pos = r_pos + len
-    } else if (op %in% c("I", "S")) {
-      q_pos = q_pos + len
-    }
-    # H: hard clip — consumes neither
-  }
-
-  NA_integer_
-}
-
 #' Parse an SA (Supplementary Alignment) BAM auxiliary tag
 #'
 #' Splits a semicolon-delimited SA tag string into a data.frame, one row per
@@ -240,7 +194,8 @@ parse_sa_tag = function(sa_string) {
 #'   \describe{
 #'     \item{type}{Character. CIGAR operation: `"M"`, `"I"`, `"D"`, `"S"`,
 #'       `"H"`, `"N"`, `"="`, or `"X"`.}
-#'     \item{ref_start}{Integer. Reference start position (`NA` for I/S/H).}
+#'     \item{ref_start}{Integer. Reference start position (the reference base an
+#'     insertion precedes for I; `NA` for S/H).}
 #'     \item{ref_end}{Integer. Reference end position (`NA` for I/S/H).}
 #'     \item{query_start}{Integer. Query start position (`NA` for D/N/H).}
 #'     \item{query_end}{Integer. Query end position (`NA` for D/N/H).}
@@ -249,60 +204,48 @@ parse_sa_tag = function(sa_string) {
 #'
 #' @keywords internal
 decompose_cigar = function(cigar, pos) {
-  parsed_cigar = split_cigar(cigar)
-  ops  = parsed_cigar$ops
-  lens = parsed_cigar$lens
-
-  n = length(ops)
-  type        = character(n)
-  ref_start   = rep(NA_integer_, n)
-  ref_end     = rep(NA_integer_, n)
-  query_start = rep(NA_integer_, n)
-  query_end   = rep(NA_integer_, n)
-  op_length   = integer(n)
-
-  ref_offset   = as.integer(pos)
-  query_offset = 1L
-
-  for (i in seq_len(n)) {
-    op  = ops[i]
-    len = lens[i]
-    type[i]      = op
-    op_length[i] = len
-
-    if (op %in% c("M", "=", "X")) {
-      ref_start[i]   = ref_offset
-      ref_end[i]     = ref_offset + len - 1L
-      query_start[i] = query_offset
-      query_end[i]   = query_offset + len - 1L
-      ref_offset     = ref_offset + len
-      query_offset   = query_offset + len
-    } else if (op == "I") {
-      ref_start[i]   = ref_offset  # insertion point
-      query_start[i] = query_offset
-      query_end[i]   = query_offset + len - 1L
-      query_offset   = query_offset + len
-    } else if (op %in% c("D", "N")) {
-      ref_start[i] = ref_offset
-      ref_end[i]   = ref_offset + len - 1L
-      ref_offset   = ref_offset + len
-    } else if (op == "S") {
-      query_start[i] = query_offset
-      query_end[i]   = query_offset + len - 1L
-      query_offset   = query_offset + len
-    } else if (op == "H") {
-      # Hard clip: consumes neither reference nor query
-    }
-  }
-
+  ops = .cigar_ops(cigar, pos)
   data.frame(
-    type        = type,
-    ref_start   = ref_start,
-    ref_end     = ref_end,
-    query_start = query_start,
-    query_end   = query_end,
-    length      = op_length,
+    type        = ops$type,
+    ref_start   = ops$ref_start,
+    ref_end     = ops$ref_end,
+    query_start = ops$query_start,
+    query_end   = ops$query_end,
+    length      = ops$length,
     stringsAsFactors = FALSE
+  )
+}
+
+# The columns of decompose_cigar() as a plain list (no data.frame overhead,
+# for per-read loops). Vectorised over the operations: the reference and
+# query offset before each operation are cumulative sums of the lengths of
+# the operations that consume reference (M, =, X, D, N) or query (M, =, X,
+# I, S) before it. H, P and other operations consume neither and get NA
+# coordinates. An I has `ref_start` = the reference base it precedes.
+.cigar_ops = function(cigar, pos) {
+  parsed = split_cigar(cigar)
+  type = parsed$ops
+  len  = parsed$lens[seq_along(type)]
+  aligned   = type %in% c("M", "=", "X")
+  ref_gap   = type %in% c("D", "N")
+  uses_ref   = aligned | ref_gap
+  uses_query = aligned | type %in% c("I", "S")
+  ref_len   = len * uses_ref
+  query_len = len * uses_query
+  ref_before   = as.integer(pos) + cumsum(ref_len) - ref_len
+  query_before = 1L + cumsum(query_len) - query_len
+  only = function(keep, x) {  # x where keep, else NA (integer, any length)
+    out = rep(NA_integer_, length(keep))
+    out[keep] = x[keep]
+    out
+  }
+  list(
+    type        = type,
+    ref_start   = only(uses_ref | type == "I", ref_before),
+    ref_end     = only(uses_ref, ref_before + len - 1L),
+    query_start = only(uses_query, query_before),
+    query_end   = only(uses_query, query_before + len - 1L),
+    length      = len
   )
 }
 
@@ -337,16 +280,14 @@ cigar_ref_width = function(cigar) {
 #'
 #' @keywords internal
 detect_clip_side = function(cigar) {
-  vapply(cigar, function(cig) {
-    if (is.na(cig) || cig == "*") return(NA_character_)
-    ops   = split_cigar(cig)$ops
-    left  = ops[1] %in% c("S", "H")
-    right = ops[length(ops)] %in% c("S", "H")
-    if (left && right) "both"
-    else if (left)      "left"
-    else if (right)     "right"
-    else                NA_character_
-  }, character(1L), USE.NAMES = FALSE)
+  cigar = as.character(cigar)
+  left  = grepl("^[0-9]*[SH]", cigar)
+  right = grepl("[SH]$", cigar)
+  out = rep(NA_character_, length(cigar))
+  out[left]  = "left"
+  out[right] = "right"
+  out[left & right] = "both"
+  out
 }
 
 # --- Supplementary-alignment partners ----------------------------------------
@@ -385,8 +326,22 @@ detect_clip_side = function(cigar) {
   list(start = start, end = start + aln - 1L, qlen = qlen)
 }
 
+# Last reference base of alignments starting at `pos` with CIGAR `cigar`
+# (vectorised): `pos + cigar_ref_width(cigar) - 1`, NA for a malformed CIGAR or
+# one that covers no reference base.
+.cigar_ref_end = function(pos, cigar) {
+  valid = !is.na(cigar) & grepl("^([0-9]+[MIDNSHP=X])+$", cigar)
+  width = integer(length(cigar))
+  width[valid] = cigar_ref_width(cigar[valid])
+  ok = valid & width > 0L & !is.na(pos)
+  end = rep(NA_integer_, length(cigar))
+  end[ok] = as.integer(pos[ok]) + width[ok] - 1L
+  end
+}
+
 # The reference flank ("left" / "right") of this alignment where each SA entry
-# joins it. Returns one row per parseable SA entry: `rname`, `pos`, `side` (NA
+# joins it. Returns one row per parseable SA entry: `rname`, `pos`, `end` (the
+# entry's last reference base, NA for an unparseable SA CIGAR), `side` (NA
 # when it cannot be told) and `gap`, the distance in read space between this
 # alignment's end and the partner (Inf when unknown); per flank the entry with
 # the smallest gap is the one adjacent to the junction.
@@ -406,6 +361,7 @@ detect_clip_side = function(cigar) {
   out = data.frame(
     rname = entries$rname,
     pos   = entries$pos,
+    end   = .cigar_ref_end(entries$pos, entries$cigar),
     side  = rep(NA_character_, n),
     gap   = rep(Inf, n),
     stringsAsFactors = FALSE
@@ -443,21 +399,26 @@ detect_clip_side = function(cigar) {
 }
 
 # The supplementary-alignment columns of `$reads`, one row per alignment:
-# `sa_chrom` / `sa_pos` (the first SA entry, whatever its side), `sa_side`
-# ("left", "right", "both" or NA: the flanks where a partner joins) and the
-# partner on each flank, `sa_chrom_left` / `sa_pos_left` and `sa_chrom_right` /
-# `sa_pos_right` (the entry nearest in read space, else the first one on that
-# flank). `sa_tags` is the SA tag per alignment (NA when absent), or NULL.
+# `sa_chrom` / `sa_pos` / `sa_end` (the first SA entry, whatever its side:
+# chromosome, POS and last reference base), `sa_side` ("left", "right",
+# "both" or NA: the flanks where a partner joins) and the partner on each
+# flank, `sa_chrom_left` / `sa_pos_left` / `sa_end_left` and `sa_chrom_right` /
+# `sa_pos_right` / `sa_end_right` (the entry nearest in read space, else the
+# first one on that flank). An `sa_end*` is NA when the SA entry's CIGAR cannot
+# be parsed. `sa_tags` is the SA tag per alignment (NA when absent), or NULL.
 .sa_columns = function(cigar, strand, sa_tags) {
   n = length(cigar)
   out = data.frame(
     sa_chrom       = rep(NA_character_, n),
     sa_pos         = rep(NA_integer_, n),
+    sa_end         = rep(NA_integer_, n),
     sa_side        = rep(NA_character_, n),
     sa_chrom_left  = rep(NA_character_, n),
     sa_pos_left    = rep(NA_integer_, n),
+    sa_end_left    = rep(NA_integer_, n),
     sa_chrom_right = rep(NA_character_, n),
     sa_pos_right   = rep(NA_integer_, n),
+    sa_end_right   = rep(NA_integer_, n),
     stringsAsFactors = FALSE
   )
   if (is.null(sa_tags) || n == 0L) return(out)
@@ -467,12 +428,14 @@ detect_clip_side = function(cigar) {
     if (nrow(sided) == 0L) next
     out$sa_chrom[i] = sided$rname[1L]
     out$sa_pos[i]   = sided$pos[1L]
+    out$sa_end[i]   = sided$end[1L]
     for (side in c("left", "right")) {
       rows = which(sided$side %in% side)
       if (length(rows) == 0L) next
       b = rows[which.min(sided$gap[rows])]  # ties (all Inf): the first
       out[[paste0("sa_chrom_", side)]][i] = sided$rname[b]
       out[[paste0("sa_pos_", side)]][i]   = sided$pos[b]
+      out[[paste0("sa_end_", side)]][i]   = sided$end[b]
     }
   }
 
@@ -489,8 +452,10 @@ detect_clip_side = function(cigar) {
 # read_methylation() already have them; for hand-built objects and ones saved
 # by ggmethylation < 0.6.0 they are back-filled silently with the old sides:
 # the clipped end(s) (`clip_side`), or the arrowhead end when `clip_side` is NA
-# or absent, each with partner `sa_chrom` / `sa_pos`. Idempotent; `reads`
-# without `sa_chrom` or `sa_side` is returned unchanged (no markers).
+# or absent, each with partner `sa_chrom` / `sa_pos` (and `sa_end` into
+# `sa_end_left` / `sa_end_right`, only when `sa_end` is there: objects without
+# it keep matching BNDs by POS alone). Idempotent; `reads` without `sa_chrom`
+# or `sa_side` is returned unchanged (no markers).
 .with_sa_sides = function(reads) {
   if (!("sa_side" %in% names(reads))) {
     if (!("sa_chrom" %in% names(reads))) return(reads)
@@ -512,6 +477,10 @@ detect_clip_side = function(cigar) {
     }
     if (!(pos_col %in% names(reads))) {
       reads[[pos_col]] = ifelse(on_side, as.integer(pos), NA_integer_)
+    }
+    end_col = paste0("sa_end_", side)
+    if ("sa_end" %in% names(reads) && !(end_col %in% names(reads))) {
+      reads[[end_col]] = ifelse(on_side, as.integer(reads$sa_end), NA_integer_)
     }
   }
   reads

@@ -17,8 +17,8 @@ of Rsamtools). A local path must exist; a URL is not checked up front.}
 The same format accepted by \code{\link[=read_methylation]{read_methylation()}}.}
 
 \item{bnd_match_tol}{Single non-negative number. Position tolerance (bp)
-used by \code{\link[=plot_methylation]{plot_methylation()}} when matching reads' supplementary-alignment
-(SA) position to the mate position of the BND calls here; matched reads
+used by \code{\link[=plot_methylation]{plot_methylation()}} when matching either end of reads'
+supplementary alignments (SA) to the mate position of the BND calls here; matched reads
 get a border on their SA indicator (requires \code{show_supplementary = TRUE}).
 Default \code{50}.}
 }
@@ -30,7 +30,15 @@ A \code{variant_data} object (S3 list) with elements:
 \code{"SNV"}, \code{"MNV"}, \code{"insertion"}, \code{"deletion"}, \code{"BND"}, \code{"DEL"},
 \code{"DUP"}, \code{"INV"}, another symbolic type such as \code{"CNV"}, or \code{NA}
 when the alleles are missing), \code{end} (integer), \code{mate_chrom}
-(character), and \code{mate_pos} (integer).}
+(character), and \code{mate_pos} (integer). \code{"DEL"}, \code{"DUP"} and \code{"INV"}
+cover symbolic ALTs, also with a subtype (\verb{<DUP:TANDEM>}), and
+sequence-resolved records (alleles written out, as pbsv and
+Sniffles2 do) with INFO \code{SVTYPE} \code{DEL}/\code{DUP}/\code{INV} and an \code{END} or
+\code{SVLEN} at least 50 bp past \code{position}; shorter ones are
+\code{"insertion"}/\code{"deletion"}. For these SVs \code{position} is the VCF \code{POS},
+the padding base before the event, and \code{end} its last base (INFO
+\code{END}, else \code{POS + abs(SVLEN)}): the event spans \code{position + 1} to
+\code{end}.}
 \item{region}{A \link[GenomicRanges:GRanges-class]{GenomicRanges::GRanges} object for the queried region.}
 \item{bnd_match_tol}{The \code{bnd_match_tol} value.}
 }

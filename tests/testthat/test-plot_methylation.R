@@ -141,7 +141,7 @@ test_that("variants are overlaid on the read panel", {
   snv = rp$layers[[which(geoms == "GeomPoint")]]$data
   expect_gt(nrow(snv), 0L)
   expect_true(all(snv$position == 3000L))
-  # <DEL> 3899-4050: dark red line plus two end ticks
+  # <DEL> 3900-4049 (POS 3899 is the padding base): dark red line plus two end ticks
   expect_equal(sum(geoms == "GeomSegment" & colours %in% "#B71C1C"), 3L)
   # BND to chr7:5000: one label
   bnd = rp$layers[[which(geoms == "GeomText")]]$data

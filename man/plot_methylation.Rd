@@ -36,7 +36,9 @@ to sort reads before packing into lanes (reads are always packed per
 group, so group order is fixed). Default NULL uses \code{"start"} when
 ungrouped or \code{c("start", "group", "mean_mod_prob")} when grouped.
 \code{mean_mod_prob} is the per-read mean modification probability, or the
-per-read fraction of methylated calls when \code{call_threshold} is set.}
+per-read fraction of methylated calls when \code{call_threshold} is set. With
+several modification codes (e.g. \code{mod_code = c("m", "h")}) it is one
+mean over all of a read's calls, every code pooled, not a mean per code.}
 
 \item{colour_low}{Colour for low modification probability (default
 \code{"#BDBDBD"}).}
@@ -94,7 +96,9 @@ panel(s):
 \item \strong{SNV}: a small black asterisk at the variant position on each read
 whose base there equals the ALT allele. Reads with the REF or another
 base are not marked; no base letters are drawn.
-\item \strong{DEL, DUP, INV} (symbolic SVs with an \code{END}): a styled segment on
+\item \strong{DEL, DUP, INV} (symbolic SVs with an \code{END}, also with a subtype such
+as \verb{<DUP:TANDEM>}, and sequence-resolved SVs of at least 50 bp with
+\code{SVTYPE} and \code{END}; drawn from \code{POS + 1} to \code{END}): a styled segment on
 every read overlapping the SV span, clipped to the read and the region:
 DEL a dark red line with end ticks, DUP two teal parallel lines, INV a
 purple dashed line. Chevrons (« ») mark a span cut at the region
@@ -150,7 +154,9 @@ mean modification probability per position. A number switches to
 \strong{binary calls}: sites with probability at or above the threshold are
 methylated, the rest unmethylated (or ambiguous, see \code{call_ambiguous}),
 coloured with a discrete scale. The same split drives the read panel and
-every aggregate, so the two always agree.
+every aggregate, so the two always agree. The "Call" legend always lists
+every class (ambiguous only when \code{call_ambiguous} is above 0), also for a
+sample without sites, so every sample's read panel shares one legend.
 
 Binary calls change what every aggregate reports: the smooth panel, the
 delta panel (\code{show_delta}) and the per-read \code{mean_mod_prob} used for
@@ -187,7 +193,9 @@ the signed difference in loess-smoothed modification probability between
 the two groups (group2 - group1), filled with the colour of whichever
 group is higher. Requires \code{data} to be grouped (\code{group_tag} or \code{snv} in
 \code{\link[=read_methylation]{read_methylation()}}) with exactly two distinct group values and a single
-modification code; otherwise the panel is skipped with a message. Not
+modification code; otherwise the panel is skipped with a message. It is
+also skipped (with a message) when the two groups' smoothed values share
+no position, e.g. sites that do not overlap. Not
 supported for multi-sample data (\code{multi_methylation_data}); the argument
 is accepted there but ignored (with a message). Default \code{FALSE}.}
 }
@@ -216,7 +224,8 @@ When the data holds several modification codes (e.g.
 \code{mod_code = c("m", "h")}), each read bar is split into horizontal strips,
 one per code, in the order of \code{data$mod_code} from top to bottom (the read
 panel's y-axis title lists the order), and the smooth panel draws one line
-per code (by line type).
+per code (by line type). With several samples every read panel gets a strip
+for each code present in any sample, so the strips line up across panels.
 }
 \examples{
 bam = system.file("extdata", "synthetic.bam", package = "ggmethylation")

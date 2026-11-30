@@ -232,17 +232,19 @@ plot_methylation(merged)
 
 - **SNV**: a small black asterisk on each read whose base equals the ALT
   allele;
-- **DEL, DUP, INV** (symbolic SVs): a styled segment on every read
+- **DEL, DUP, INV** (symbolic SVs, also with a subtype such as
+  `<DUP:TANDEM>`, and sequence-resolved SVs of at least 50 bp with `SVTYPE`
+  and `END`): a styled segment from POS + 1 to END on every read
   overlapping the SV span (DEL a dark red line with end ticks, DUP two teal
   parallel lines, INV a purple dashed line), with chevrons where the span is
   cut at the region edge;
 - **BND**: a label `BND mate_chrom:mate_pos` at the bottom of the read panel,
   plus a coloured border on each SA marker whose supplementary partner
-  matches the breakend mate within `bnd_match_tol` (only with
+  starts or ends within `bnd_match_tol` of the breakend mate (only with
   `show_supplementary = TRUE`, the default).
 
-Short insertions, deletions and MNVs, and symbolic types other than
-DEL/DUP/INV, are not drawn.
+Short insertions, deletions and MNVs (including sequence-resolved records
+shorter than 50 bp), and symbolic types other than DEL/DUP/INV, are not drawn.
 
 ```{r vcf-overlay, eval = has_variants}
 vars = read_variants(vcf, region)
@@ -252,10 +254,12 @@ plot_methylation(meth_hp, variants = vars)
 
 ## Gene annotation track
 
-`read_annotations()` loads gene models from a `TxDb` object or a GTF/GFF file
+`read_annotations()` loads gene models from a `TxDb` object or a GTF/GFF3 file
 (via `GenomicFeatures`, `txdbmaker` and `rtracklayer`), and
 `plot_methylation(annotations = )` adds them as a track at the top of the
-figure. A parsed GTF is cached for the rest of the R session;
+figure. A GTF or GFF3 labels genes with their names; a `TxDb` has no gene
+symbols, so its genes are labelled with gene IDs (Entrez IDs for
+`TxDb.Hsapiens.UCSC.hg38.knownGene`). A parsed GTF is cached for the rest of the R session;
 `clear_annotation_cache()` frees it. The example data has no gene models, so
 this chunk is not run.
 

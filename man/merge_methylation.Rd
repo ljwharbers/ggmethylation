@@ -32,7 +32,8 @@ plotting with \code{\link[=plot_methylation]{plot_methylation()}}.
 }
 \details{
 All samples must cover the same genomic region and use the same
-modification code(s). At least one sample is required. Every sample must
+modification code(s), in any order: the merged object and every sample
+in it take the first sample's order. At least one sample is required. Every sample must
 be supplied with a unique, non-missing name,
 either via R's named-argument syntax (\code{merge_methylation(A = md1, B = md2)})
 or via the \code{.list} parameter (\code{merge_methylation(.list = list(A = md1, B = md2))}).

@@ -33,8 +33,8 @@
 #' @param region Character. Genomic region string, e.g. `"chr1:1000-2000"`.
 #'   The same format accepted by [read_methylation()].
 #' @param bnd_match_tol Single non-negative number. Position tolerance (bp)
-#'   used by [plot_methylation()] when matching reads' supplementary-alignment
-#'   (SA) position to the mate position of the BND calls here; matched reads
+#'   used by [plot_methylation()] when matching either end of reads'
+#'   supplementary alignments (SA) to the mate position of the BND calls here; matched reads
 #'   get a border on their SA indicator (requires `show_supplementary = TRUE`).
 #'   Default `50`.
 #'
@@ -45,7 +45,15 @@
 #'       `"SNV"`, `"MNV"`, `"insertion"`, `"deletion"`, `"BND"`, `"DEL"`,
 #'       `"DUP"`, `"INV"`, another symbolic type such as `"CNV"`, or `NA`
 #'       when the alleles are missing), `end` (integer), `mate_chrom`
-#'       (character), and `mate_pos` (integer).}
+#'       (character), and `mate_pos` (integer). `"DEL"`, `"DUP"` and `"INV"`
+#'       cover symbolic ALTs, also with a subtype (`<DUP:TANDEM>`), and
+#'       sequence-resolved records (alleles written out, as pbsv and
+#'       Sniffles2 do) with INFO `SVTYPE` `DEL`/`DUP`/`INV` and an `END` or
+#'       `SVLEN` at least 50 bp past `position`; shorter ones are
+#'       `"insertion"`/`"deletion"`. For these SVs `position` is the VCF `POS`,
+#'       the padding base before the event, and `end` its last base (INFO
+#'       `END`, else `POS + abs(SVLEN)`): the event spans `position + 1` to
+#'       `end`.}
 #'     \item{region}{A [GenomicRanges::GRanges] object for the queried region.}
 #'     \item{bnd_match_tol}{The `bnd_match_tol` value.}
 #'   }
@@ -206,12 +214,14 @@ read_variants = function(vcf, region, bnd_match_tol = 50L) {
   .new_variant_data(variants_df, region_gr, bnd_match_tol)
 }
 
+# Is `path` a remote URL (read by the importer itself) rather than a local file?
+.is_url = function(path) grepl("^(https?|ftp|s3|gs)://", path)
+
 # `vcf` must be a single non-empty string naming an existing local file, or a
 # remote URL that tabix reads itself (not checked here, to stay offline).
 .check_vcf_path = function(vcf) {
   .check_string(vcf, "vcf")
-  is_url = grepl("^(https?|ftp|s3|gs)://", vcf)
-  if (!is_url && !file.exists(vcf)) {
+  if (!.is_url(vcf) && !file.exists(vcf)) {
     stop("`vcf` file not found: '", vcf, "'.", call. = FALSE)
   }
   invisible(vcf)
@@ -259,10 +269,23 @@ read_variants = function(vcf, region, bnd_match_tol = 50L) {
   )
 }
 
+# Minimum span (END - POS, in bp) for a sequence-resolved record with INFO
+# SVTYPE DEL/DUP/INV to be typed as that SV; shorter ones are short indels.
+# 50 bp is the usual SV size cut-off.
+.sv_min_length = 50L
+
 #' Classify a single variant record
 #'
 #' Internal helper used by [read_variants()] to classify one VCF row into a
 #' type and derive `end`, `mate_chrom`, and `mate_pos`.
+#'
+#' A symbolic ALT `<DEL>`, `<DUP>` or `<INV>`, also with a subtype such as
+#' `<DUP:TANDEM>` or `<DEL:ME:ALU>`, gives type `"DEL"`, `"DUP"` or `"INV"`.
+#' So does a sequence-resolved record (alleles written out, as pbsv and
+#' Sniffles2 do) with INFO `SVTYPE` `DEL`, `DUP` or `INV` and an `END` (or
+#' `SVLEN`) at least 50 bp past `POS`. Their `end` is INFO `END`, else
+#' `POS + abs(SVLEN)`. As in the VCF, `POS` is the padding base before the
+#' event, so the event spans `POS + 1` to `end`.
 #'
 #' Short variants are typed from the allele lengths: `"SNV"` (1 vs 1 base),
 #' `"MNV"` (equal lengths > 1), `"insertion"` (REF shorter than ALT) or
@@ -282,34 +305,49 @@ read_variants = function(vcf, region, bnd_match_tol = 50L) {
 #' @keywords internal
 classify_variant_row = function(alt, ref, pos, svtype = NA_character_,
                                  end = NA_integer_, svlen = NA_real_) {
-  # --- Symbolic SVs: <DEL>, <DUP>, <INV> ---
-  if (!is.na(alt) && grepl("^<(DEL|DUP|INV)>$", alt)) {
-    sv_symbol = sub("^<(.+)>$", "\\1", alt)
+  # SV end: prefer INFO/END, fall back to pos + abs(SVLEN); NA when neither
+  end_i = NA_integer_
+  if (length(end) == 1L && !is.na(end)) {
+    end_i = as.integer(end)
+  }
+  # SVLEN may be list-like (base list or S4 List): take its first record
+  sl = svlen
+  if (!is.atomic(sl)) sl = if (length(sl) > 0L) as.list(sl)[[1L]] else NA_real_
+  svlen_end = if (length(sl) >= 1L && !is.na(sl[1L])) {
+    as.integer(pos + abs(sl[1L]))
+  } else {
+    NA_integer_
+  }
+  if (is.na(end_i)) end_i = svlen_end
+  # A written-out duplication has END = POS (nothing of the reference is
+  # replaced) and its size in SVLEN: the longer of the two is the span.
+  resolved_end = if (is.na(end_i)) NA_integer_ else max(end_i, svlen_end, na.rm = TRUE)
 
-    # Determine end: prefer INFO/END, fall back to pos + abs(SVLEN)
-    end_i = NA_integer_
-    if (length(end) == 1L && !is.na(end)) {
-      end_i = as.integer(end)
-    }
-    if (is.na(end_i)) {
-      # SVLEN may be list-like (base list or S4 List) — take its first record
-      sl = svlen
-      if (!is.atomic(sl)) sl = as.list(sl)[[1L]]
-      if (length(sl) >= 1L && !is.na(sl[1L])) {
-        end_i = as.integer(pos + abs(sl[1L]))
-      }
-    }
-    if (is.na(end_i)) end_i = as.integer(pos)
-
+  # --- Symbolic SVs: <DEL>, <DUP>, <INV>, also with a subtype (<DUP:TANDEM>) ---
+  if (!is.na(alt) && grepl("^<(DEL|DUP|INV)(:[^>]*)?>$", alt)) {
     return(list(
-      type       = sv_symbol,
-      end        = end_i,
+      type       = sub("^<(DEL|DUP|INV).*$", "\\1", alt),
+      end        = if (is.na(end_i)) as.integer(pos) else end_i,
       mate_chrom = NA_character_,
       mate_pos   = NA_integer_
     ))
   }
 
-  # --- Unknown symbolic SV (e.g., <CNV>, <DUP:TANDEM>) ---
+  # --- Sequence-resolved SVs (pbsv, Sniffles2): alleles written out, with
+  # INFO SVTYPE DEL/DUP/INV and an END or SVLEN spanning at least
+  # .sv_min_length bp; shorter records stay short indels ---
+  if (!is.na(svtype) && svtype %in% c("DEL", "DUP", "INV") && !is.na(resolved_end) &&
+      !is.na(alt) && !grepl("^<.*>$|[][]", alt) &&
+      resolved_end - pos >= .sv_min_length) {
+    return(list(
+      type       = svtype,
+      end        = resolved_end,
+      mate_chrom = NA_character_,
+      mate_pos   = NA_integer_
+    ))
+  }
+
+  # --- Other symbolic SVs (e.g., <CNV>, <INS:ME>) ---
   # This must come after the DEL/DUP/INV branch and before BND.
   if (!is.na(alt) && grepl("^<[^>]+>$", alt, perl = TRUE)) {
     return(list(
@@ -435,11 +473,14 @@ print.variant_data = function(x, ...) {
   cat(sprintf("Variants: %d total\n", nrow(x$variants)))
 
   if (nrow(x$variants) > 0L) {
-    type_counts = table(x$variants$type)
-    for (tp in c("SNV", "MNV", "insertion", "deletion", "BND", "DEL", "DUP", "INV")) {
-      n = if (tp %in% names(type_counts)) type_counts[[tp]] else 0L
-      cat(sprintf("  %s: %d\n", tp, n))
+    types = c("SNV", "MNV", "insertion", "deletion", "BND", "DEL", "DUP", "INV")
+    for (tp in types) {
+      cat(sprintf("  %s: %d\n", tp, sum(x$variants$type %in% tp)))
     }
+    # Everything else (other symbolic types such as <CNV>, missing alleles),
+    # so that the lines add up to the total
+    n_other = sum(!x$variants$type %in% types)
+    if (n_other > 0L) cat(sprintf("  other: %d\n", n_other))
   }
 
   invisible(x)

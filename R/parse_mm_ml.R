@@ -93,7 +93,8 @@ parse_mm_ml = function(seq, mm_tag, ml_tag, mod_code, strand, cigar, pos, mn = N
     sites = data.frame(position = integer(0), mod_prob = numeric(0),
                        mod_code = character(0), stringsAsFactors = FALSE),
     insertion_sites = data.frame(query_pos = integer(0), mod_prob = numeric(0),
-                                 mod_code = character(0), stringsAsFactors = FALSE)
+                                 mod_code = character(0), ins_op = integer(0),
+                                 stringsAsFactors = FALSE)
   )
 }
 
@@ -106,6 +107,11 @@ parse_mm_ml = function(seq, mm_tag, ml_tag, mod_code, strand, cigar, pos, mn = N
     list(message = paste0(...), call = NULL)
   ))
 }
+
+# One MM entry's header: canonical base, strand, code(s) (letters, or one
+# numeric ChEBI code) and the optional `.`/`?` flag, as groups 1-4. Shared
+# by .parse_mm_tag() and .mm_codes().
+.mm_entry_regex = "^([ACGTUN])([+-])([A-Za-z]+|[0-9]+)([.?]?)$"
 
 # Split an MM tag into entries. Each entry is a list with `base` (canonical
 # base, upper case), `mod_strand` ("+"/"-"), `codes` (character vector: one
@@ -120,8 +126,7 @@ parse_mm_ml = function(seq, mm_tag, ml_tag, mod_code, strand, cigar, pos, mn = N
     parts = trimws(strsplit(entry, ",", fixed = TRUE)[[1L]])
     # strsplit() drops a trailing empty field; keep it so "C+m,0," is caught.
     if (grepl(",$", entry)) parts = c(parts, "")
-    m = regmatches(parts[1L], regexec("^([ACGTUN])([+-])([A-Za-z]+|[0-9]+)([.?]?)$",
-                                      parts[1L]))[[1L]]
+    m = regmatches(parts[1L], regexec(.mm_entry_regex, parts[1L]))[[1L]]
     if (length(m) == 0L) .mm_malformed("cannot parse MM entry '", entry, "'")
     delta_str = parts[-1L]
     if (!all(grepl("^[0-9]+$", delta_str))) {
@@ -141,19 +146,21 @@ parse_mm_ml = function(seq, mm_tag, ml_tag, mod_code, strand, cigar, pos, mn = N
 .query_ref_map = function(dc, seq_len) {
   qlen = max(c(seq_len, dc$query_end), na.rm = TRUE)
   ref = ins_op = rep(NA_integer_, qlen)
-  for (k in which(dc$type %in% c("M", "=", "X"))) {
-    ref[dc$query_start[k]:dc$query_end[k]] = dc$ref_start[k]:dc$ref_end[k]
-  }
-  for (k in which(dc$type == "I")) {
-    ins_op[dc$query_start[k]:dc$query_end[k]] = k
-  }
+  # All aligned (M/=/X) blocks at once: query positions and the reference
+  # positions they align to, as runs of consecutive integers.
+  m = which(dc$type %in% c("M", "=", "X"))
+  ref[sequence(dc$length[m], from = dc$query_start[m])] =
+    sequence(dc$length[m], from = dc$ref_start[m])
+  k = which(dc$type == "I")
+  ins_op[sequence(dc$length[k], from = dc$query_start[k])] = rep(k, dc$length[k])
   list(ref = ref, ins_op = ins_op)
 }
 
 # Core MM/ML parser: parse the tag, sequence and CIGAR of one read once and
 # extract every code in `mod_codes`. Returns list(sites = data.frame(position,
 # mod_prob, mod_code), insertion_sites = data.frame(query_pos, mod_prob,
-# mod_code)), rows grouped by code in `mod_codes` order. Signals
+# mod_code, ins_op)), rows grouped by code in `mod_codes` order; `ins_op` is
+# the row of `dc` (the CIGAR `I` operation) an inserted base sits in. Signals
 # `ggmethylation_malformed_mm` when the tags cannot be interpreted (see
 # parse_mm_ml()). `dc` may pass a precomputed decompose_cigar(cigar, pos).
 .parse_mods = function(seq, mm_tag, ml_tag, mod_codes, strand, cigar, pos,
@@ -243,6 +250,7 @@ parse_mm_ml = function(seq, mm_tag, ml_tag, mod_code, strand, cigar, pos, mn = N
           query_pos = q_listed[in_ins],
           mod_prob  = ml[in_ins] / 255,
           mod_code  = rep(code, sum(in_ins)),
+          ins_op    = qmap$ins_op[q_listed[in_ins]],
           stringsAsFactors = FALSE
         )
       }

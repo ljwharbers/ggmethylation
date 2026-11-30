@@ -12,7 +12,9 @@ build_sv_layer(reads, sv_df, region_start, region_end)
 
 \item{sv_df}{Data.frame with columns \code{position} (int), \code{end} (int), \code{type}
 (chr: \code{"DEL"}, \code{"DUP"}, or \code{"INV"}). Only the SV rows from
-\code{variant_data$variants}. May be \code{NULL} or zero-row.}
+\code{variant_data$variants}. May be \code{NULL} or zero-row. \code{position} is the VCF
+\code{POS} (the padding base before the event), so the bar covers
+\code{position + 1} to \code{end}.}
 
 \item{region_start}{Integer. Left boundary of the visible plot window.}
 

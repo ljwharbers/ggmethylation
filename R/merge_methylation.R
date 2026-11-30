@@ -5,7 +5,8 @@
 #' plotting with [plot_methylation()].
 #'
 #' All samples must cover the same genomic region and use the same
-#' modification code(s). At least one sample is required. Every sample must
+#' modification code(s), in any order: the merged object and every sample
+#' in it take the first sample's order. At least one sample is required. Every sample must
 #' be supplied with a unique, non-missing name,
 #' either via R's named-argument syntax (`merge_methylation(A = md1, B = md2)`)
 #' or via the `.list` parameter (`merge_methylation(.list = list(A = md1, B = md2))`).
@@ -130,9 +131,13 @@ merge_methylation = function(..., .list = NULL) {
   }
 
   # --- 5. Validate shared mod_code ---
+  # The same codes in another order are fine: every sample takes the first
+  # sample's order, which sets the strip and line order of every panel.
   first_code = samples_list[[1L]]$mod_code
   for (nm in nms[-1L]) {
-    if (!identical(samples_list[[nm]]$mod_code, first_code)) {
+    if (setequal(samples_list[[nm]]$mod_code, first_code)) {
+      samples_list[[nm]]$mod_code = first_code
+    } else {
       stop(
         sprintf(
           "Sample '%s' has mod_code '%s' but sample '%s' has mod_code '%s'. ",

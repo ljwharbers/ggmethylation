@@ -12,3 +12,5 @@
 ^\.github$
 ^\.git$
 ^REVIEW\.md$
+^\.lintr$
+^\.worktrees$

@@ -17,7 +17,8 @@ A data.frame with columns:
 \describe{
 \item{type}{Character. CIGAR operation: \code{"M"}, \code{"I"}, \code{"D"}, \code{"S"},
 \code{"H"}, \code{"N"}, \code{"="}, or \code{"X"}.}
-\item{ref_start}{Integer. Reference start position (\code{NA} for I/S/H).}
+\item{ref_start}{Integer. Reference start position (the reference base an
+insertion precedes for I; \code{NA} for S/H).}
 \item{ref_end}{Integer. Reference end position (\code{NA} for I/S/H).}
 \item{query_start}{Integer. Query start position (\code{NA} for D/N/H).}
 \item{query_end}{Integer. Query end position (\code{NA} for D/N/H).}

@@ -170,7 +170,8 @@ test_that("build_sv_layer layer data is pinned on a mixed input", {
   seg = data.frame(
     read_name     = c("b", "c", "a", "a", "b", "c", "d", "a", "b"),
     lane          = c(2L, 1L, 1L, 1L, 2L, 1L, 3L, 1L, 2L),
-    seg_left      = c(500L, 500L, 100L, 200L, 200L, 400L, 900L, 250L, 250L),
+    # SVs start at POS + 1 (POS is the padding base)
+    seg_left      = c(501L, 501L, 100L, 201L, 201L, 400L, 900L, 251L, 251L),
     seg_right     = c(600L, 700L, 120L, 300L, 600L, 800L, 950L, 260L, 260L),
     type          = rep(c("DUP", "DEL", "INV", "DEL"), c(2L, 1L, 4L, 2L)),
     clipped_left  = rep(c(FALSE, TRUE, FALSE, FALSE), c(2L, 1L, 4L, 2L)),
@@ -195,4 +196,33 @@ test_that("build_sv_layer layer data is pinned on a mixed input", {
   expect_null(data_of[[7]])  # new_scale_colour()
   expect_identical(data_of[[8]], seg[3L, ])
   expect_identical(data_of[[9]], seg[4:7, ])
+})
+
+# --- VCF coordinates: POS is the padding base before the event -------------
+
+test_that("an SV bar starts after the padding base POS and ends at END", {
+  # <DEL> at POS 199 with END 300 deletes 200..300
+  reads  = make_reads(start = 100L, end = 400L)
+  layers = ggmethylation:::build_sv_layer(reads, make_sv(199L, 300L, "DEL"), 100L, 500L)
+  seg = layers[[1L]]$data
+  expect_identical(seg$seg_left, 200L)
+  expect_identical(seg$seg_right, 300L)
+  expect_false(seg$clipped_left)
+
+  # An event starting exactly at the region start is not clipped
+  layers = ggmethylation:::build_sv_layer(reads, make_sv(99L, 300L, "DEL"), 100L, 500L)
+  expect_false(layers[[1L]]$data$clipped_left)
+  expect_length(layers, 3L)  # no chevron layers
+
+  # A read that ends on the padding base does not overlap the event
+  reads = make_reads(start = 100L, end = 199L)
+  expect_null(ggmethylation:::build_sv_layer(reads, make_sv(199L, 300L, "DEL"), 100L, 500L))
+})
+
+test_that("a symbolic SV without END or SVLEN keeps a 1 bp mark at POS", {
+  reads = data.frame(read_name = "r1", start = 1000L, end = 7000L, lane = 1L,
+                     stringsAsFactors = FALSE)
+  sv = data.frame(position = 3899L, end = 3899L, type = "DEL",
+                  stringsAsFactors = FALSE)
+  expect_false(is.null(build_sv_layer(reads, sv, 1000L, 7000L)))
 })

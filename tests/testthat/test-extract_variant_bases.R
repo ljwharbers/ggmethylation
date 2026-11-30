@@ -252,3 +252,31 @@ test_that("extract_variant_bases skips reads whose sequence or CIGAR is NA", {
   expect_identical(result$read_name, "r2")
   expect_identical(result$variant_class, "ref")
 })
+
+test_that(".classify_allele is shared, case-insensitive and always character", {
+  expect_identical(.classify_allele(c("a", "G", "t", "-"), "A", "g"),
+                   c("ref", "alt", "other", "other"))
+  # A missing allele never matches; a missing base gives NA, still character
+  expect_identical(.classify_allele(c("A", "G"), c("A", NA), c(NA, "G")), c("ref", "alt"))
+  expect_identical(.classify_allele(NA_character_, "A", "G"), NA_character_)
+  expect_identical(.classify_allele(character(0), "A", "G"), character(0))
+})
+
+test_that(".snv_genotype gives REF / ALT / NA per read", {
+  bam_data = list(
+    seq   = c("ACGTA", "ACCTA", "AAGTA", "ACG", "acgta"),
+    cigar = c("5M", "5M", "5M", "3M", "2M1D3M"),
+    pos   = c(100L, 100L, 100L, 100L, 100L)
+  )
+  # At 101 reads 1, 2, 4 and 5 carry C, read 3 carries A (lower case counts)
+  expect_identical(.snv_genotype(bam_data, 1:5, 101L, "C", "A"),
+                   c("REF", "REF", "ALT", "REF", "REF"))
+  # 103: past read 4's end; read 5 has G there (after its deletion at 102)
+  expect_identical(.snv_genotype(bam_data, c(4L, 5L), 103L, "T", "G"), c(NA, "ALT"))
+  # A single read without a base there (inside the deletion) gives one NA
+  expect_identical(.snv_genotype(bam_data, 5L, 102L, "G", "T"), NA_character_)
+  # Another base than REF or ALT is no group; rows follow `idx`
+  expect_identical(.snv_genotype(bam_data, c(2L, 1L, 3L), 102L, "G", "C"),
+                   c("ALT", "REF", "REF"))
+  expect_identical(.snv_genotype(bam_data, 3L, 101L, "C", "T"), NA_character_)
+})

@@ -9,23 +9,25 @@ match_sa_to_vcf_bnd(reads, bnd_df, tol = 50L)
 \arguments{
 \item{reads}{Data.frame — the \verb{$reads} element of a \code{methylation_data}
 object. Relevant columns: \code{read_name} (chr), \code{sa_chrom} (chr, \code{NA} for
-non-SA reads), \code{sa_pos} (int, \code{NA} for non-SA reads), and optionally the
-per-flank \code{sa_chrom_left}, \code{sa_pos_left}, \code{sa_chrom_right},
-\code{sa_pos_right}.}
+non-SA reads), \code{sa_pos} (int, \code{NA} for non-SA reads), and optionally
+\code{sa_end} and the per-flank \code{sa_chrom_left}, \code{sa_pos_left},
+\code{sa_end_left}, \code{sa_chrom_right}, \code{sa_pos_right}, \code{sa_end_right}.}
 
 \item{bnd_df}{Data.frame — BND rows from \code{variant_data$variants}, with
 columns \code{position} (int), \code{mate_chrom} (chr), \code{mate_pos} (int). May be
 \code{NULL} or zero-row. Rows with an \code{NA} mate never match.}
 
-\item{tol}{Integer, default \code{50L} — position tolerance in bp. A read's SA
-position is considered matching when \code{abs(bnd_df$mate_pos - sa_pos) <= tol}.}
+\item{tol}{Integer, default \code{50L} — position tolerance in bp. A partner is
+considered matching when \code{abs(bnd_df$mate_pos - sa_pos) <= tol} or
+\code{abs(bnd_df$mate_pos - sa_end) <= tol}.}
 }
 \value{
 \code{reads} with a new logical column \code{vcf_validated}:
 \itemize{
-\item \code{TRUE}  if \code{sa_chrom == bnd_df$mate_chrom} AND
-\code{abs(bnd_df$mate_pos - sa_pos) <= tol} for ANY BND row, or
-if either flank's partner matches (see below).
+\item \code{TRUE}  if \code{sa_chrom == bnd_df$mate_chrom} AND either end of the
+first partner (\code{sa_pos}, \code{sa_end}) lies within \code{tol} of
+\code{bnd_df$mate_pos} for ANY BND row, or if either flank's
+partner matches (see below).
 \item \code{FALSE} otherwise (including reads with no SA tag, i.e., \code{is.na(sa_chrom)}).
 }
 
@@ -35,18 +37,29 @@ With the per-flank columns present, also \code{vcf_validated_left} and
 \description{
 For each read carrying an SA (supplementary alignment) tag, checks whether
 the supplementary chromosome and position match the mate side of any BND
-record in \code{bnd_df} within a position tolerance. The SA position is a
-coordinate on the SA chromosome, so it is compared with the BND's
-\code{mate_pos}, not with its local \code{position}. Both the chromosome and position
-conditions must be satisfied simultaneously.
+record in \code{bnd_df} within a position tolerance. The SA coordinates lie on
+the SA chromosome, so they are compared with the BND's \code{mate_pos}, not with
+its local \code{position}. Both the chromosome and position conditions must be
+satisfied simultaneously.
 }
 \details{
+A partner matches when \strong{either end} of it lies within \code{tol} of
+\code{mate_pos}: its POS (leftmost reference base, \code{sa_pos}) or its last
+reference base (\code{sa_end}, from the SA entry's CIGAR). The mate piece of a
+breakend starts at the mate position for the ALT forms \verb{t[p[} and \verb{[p[t}
+but ends there for \verb{t]p]} and \verb{]p]t}, so a long partner of the latter kind
+starts far to the left of \code{p} and is matched only by its end. Either end
+is accepted whatever the bracket orientation. Objects without the \code{sa_end}
+columns (built by hand, or by ggmethylation < 0.7.0) are matched by POS
+only, silently.
+
 Only the mate side is checked: the read's local clip position is not
 required to lie near the BND's local \code{position}.
 
 When \code{reads} also has the per-flank partner columns of
 \code{\link[=read_methylation]{read_methylation()}} (\code{sa_chrom_left} / \code{sa_pos_left} and \code{sa_chrom_right}
-/ \code{sa_pos_right}), each flank's partner is matched on its own, so the
-marker on that flank can be validated by its own partner.
+/ \code{sa_pos_right}, with \code{sa_end_left} / \code{sa_end_right} when present), each
+flank's partner is matched on its own, so the marker on that flank can be
+validated by its own partner.
 }
 \keyword{internal}

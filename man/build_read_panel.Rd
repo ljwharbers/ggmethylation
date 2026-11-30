@@ -16,14 +16,14 @@ build_read_panel(
   colour_strand,
   strand_colours,
   group_colours,
-  show_x_axis = FALSE,
   variant_overlay = NULL,
   show_cigar = FALSE,
   min_indel_size = 50L,
   show_supplementary = FALSE,
   call_threshold = NULL,
   call_ambiguous = NULL,
-  legend_levels = NULL
+  legend_levels = NULL,
+  mod_codes = NULL
 )
 }
 \arguments{
@@ -56,9 +56,6 @@ dashed separator lines should be drawn (between groups). Pass
 (named, unnamed or NULL); resolved over the group levels by the same
 rule as the smooth and delta panels.}
 
-\item{show_x_axis}{Logical. When \code{FALSE} (default), x-axis text and ticks
-are hidden. Set to \code{TRUE} for the bottom-most read panel.}
-
 \item{variant_overlay}{A list returned by \code{\link[=build_variant_overlay]{build_variant_overlay()}}, or \code{NULL}.
 When non-NULL, SNV point marks, SV spans, and BND position markers are drawn
 on the read panel.}
@@ -80,6 +77,12 @@ for continuous colouring); see \code{\link[=plot_methylation]{plot_methylation()
 \code{\link[=plot_methylation]{plot_methylation()}} passes the union over all samples so every read
 panel has identical legends and colours, which patchwork then merges.
 \code{NULL} uses the levels present in \code{data}.}
+
+\item{mod_codes}{\code{NULL}, or the modification codes that get a strip in each
+read bar, top to bottom. \code{\link[=plot_methylation]{plot_methylation()}} passes the codes present in
+any sample of a multi-sample object, so every read panel has the same
+strip layout. \code{NULL} uses the codes of \code{data$mod_code} present in the
+panel's sites.}
 }
 \value{
 A \link[ggplot2:ggplot]{ggplot2::ggplot} object.

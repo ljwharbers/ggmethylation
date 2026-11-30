@@ -44,20 +44,27 @@ carrier reads in the locus. Like \code{ref_start} of an \code{I} operation in
 \code{data$cigar_features}, this is the first reference base after the
 insertion: the inserted bases lie between \code{anchor_pos - 1} and
 \code{anchor_pos}.}
+\item{anchor_min, anchor_max}{Integer. Smallest and largest anchor of
+the carriers' insertions (equal to \code{anchor_pos} when all carriers
+share one anchor).}
 \item{n_carriers}{Integer. Number of reads carrying an insertion at this
 locus.}
 \item{n_noncarriers}{Integer. Number of reads that span the locus
-(from \code{anchor_pos - tol_pos} to \code{anchor_pos + tol_pos}) and carry no
+(from \code{anchor_min - tol_pos} to \code{anchor_max + tol_pos}) and carry no
 insertion there.}
 \item{median_length}{Integer. Median insertion length across carriers.}
 \item{length_min}{Integer. Minimum insertion length in the locus.}
 \item{length_max}{Integer. Maximum insertion length in the locus.}
 \item{mean_ins_mod_prob}{Numeric or NA. Mean modification probability
-across the carriers' inserted-base calls at this locus (all
+across the carriers' inserted-base calls at this locus (each
+carrier's calls from its recorded insertion; all
 modification codes pooled). NA when \code{data$insertion_sites} has no
 rows for this locus.}
 \item{carriers}{List-column. Per locus, a named integer vector of the
 carrier reads' insertion lengths, named by \code{read_name}.}
+\item{carrier_anchors}{List-column. Per locus, a named integer vector of
+the anchor of each carrier's insertion, named by \code{read_name} (same
+order as \code{carriers}).}
 \item{noncarriers}{List-column. Per locus, the \code{read_name}s of the
 non-carrier reads.}
 \item{tol_pos, tol_len}{The tolerances used, so \code{\link[=plot_insertion_locus]{plot_insertion_locus()}}
@@ -81,14 +88,18 @@ data.frame sorted by anchor position; pass one of its rows to
 }
 \details{
 A read is a \strong{carrier} when it has an insertion in the locus whose length is
-within \code{tol_len} of the locus median length. A read is a \strong{non-carrier} when
-its alignment spans the locus on both sides (it starts at or before
-\code{anchor_pos - tol_pos} and ends at or after \code{anchor_pos + tol_pos}) and it
-has no insertion of at least \code{min_length} within \code{tol_pos} of the anchor.
-Reads with an insertion of a different length at the locus (another allele)
-are neither carriers nor non-carriers, and neither are reads that end or
-start within \code{tol_pos} of the anchor (often soft-clipped at the insertion
-breakpoint).
+within \code{tol_len} of the locus median length; its first such insertion (by
+position) is the one recorded for it (\code{carriers}, \code{carrier_anchors}), and
+only that insertion's calls count for the locus. Because anchors are
+chained, the carriers' anchors can lie further than \code{tol_pos} from the
+median anchor \code{anchor_pos}; the locus spans \code{anchor_min} to \code{anchor_max}.
+A read is a \strong{non-carrier} when its alignment spans the locus on both sides
+(it starts at or before \code{anchor_min - tol_pos} and ends at or after
+\code{anchor_max + tol_pos}) and it has no insertion of at least \code{min_length}
+between those two positions. Reads with an insertion of a different length
+at the locus (another allele) are neither carriers nor non-carriers, and
+neither are reads that end or start inside that span (often soft-clipped at
+the insertion breakpoint).
 }
 \examples{
 bam = system.file("extdata", "synthetic.bam", package = "ggmethylation")

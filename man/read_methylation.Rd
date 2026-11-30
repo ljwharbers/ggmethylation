@@ -31,8 +31,10 @@ are allowed. A contig that is not in the BAM header is an error (check
 the naming, e.g. \code{chr1} vs \code{1}); a region without reads gives a warning
 and an empty object.}
 
-\item{mod_code}{Character. Modification code from the MM tag (default \code{"m"}
-for 5-methylcytosine).}
+\item{mod_code}{Character vector. Modification code(s) from the MM tag
+(default \code{"m"} for 5-methylcytosine), without \code{NA} or empty strings; a
+numeric ChEBI code is given as a string (e.g. \code{"76792"}). A factor is
+taken as its labels; repeated codes are dropped.}
 
 \item{group_tag}{Character or NULL. Two-character BAM tag used to group
 reads (e.g. \code{"HP"} for haplotype, \code{"RG"} for read group). NULL disables
@@ -45,8 +47,8 @@ data are returned ungrouped (\code{group_tag} is \code{NULL} and there is no
 by the base they carry at an SNV instead of by a BAM tag: reads with the
 \code{ref} base form group \code{"REF"}, reads with \code{alt} form \code{"ALT"}, and all
 other reads are dropped. \code{ref} and \code{alt} must be different bases from
-A, C, G, T and \code{position} must lie inside \code{region}. Cannot be combined
-with \code{group_tag}.}
+A, C, G, T and \code{position} must be a whole number inside \code{region}.
+Cannot be combined with \code{group_tag}.}
 
 \item{max_reads}{Integer. Maximum number of reads to return (default 200):
 a whole number >= 1, or \code{Inf} for no cap. If more reads overlap the
@@ -55,20 +57,22 @@ region, a random subset is kept (see \code{seed}).}
 \item{per_group_downsample}{Logical. When \code{TRUE} and grouping is active
 (via \code{group_tag} or \code{snv}), the \code{max_reads} cap is applied
 independently per group, and reads without a group (\code{NA}, e.g.
-unphased reads) are \strong{dropped}. When \code{FALSE} (default), one global cap
+unphased reads) are \strong{dropped} (with a warning and an empty object when
+no read with a group is left). When \code{FALSE} (default), one global cap
 is applied to all reads.}
 
-\item{min_mapq}{Integer. Minimum mapping quality (MAPQ) threshold
-(default \code{0L}, no filtering). Reads with MAPQ below this value,
+\item{min_mapq}{Integer. Minimum mapping quality (MAPQ) threshold, a
+whole number >= 0 (default \code{0L}, no filtering). Reads with MAPQ below this value,
 or with missing MAPQ, are excluded before MM/ML parsing.}
 
-\item{strand_filter}{Character vector. Which strands to include. One or
-both of \code{"+"} and \code{"-"} (default \code{c("+", "-")}, both
-strands). Use \code{"+"} or \code{"-"} alone to restrict to a single
-strand.}
+\item{strand_filter}{Character vector or \code{NULL}. Which strands to include.
+One or both of \code{"+"} and \code{"-"} (default \code{c("+", "-")},
+both strands); \code{NULL} also means both strands. Use \code{"+"} or
+\code{"-"} alone to restrict to a single strand. Anything else (another
+value, \code{NA}, an empty vector) is an error.}
 
 \item{min_read_length}{Integer. Minimum read length in reference-space
-base pairs (default \code{0L}, no filtering). Reads shorter than this
+base pairs, a whole number >= 0 (default \code{0L}, no filtering). Reads shorter than this
 value are excluded before MM/ML parsing.}
 
 \item{drop_na_group}{Logical. When \code{TRUE} and \code{group_tag} is set, reads
@@ -84,7 +88,8 @@ them.}
 passing quality controls (FLAG 0x200) are read too. Default \code{FALSE}
 skips them.}
 
-\item{seed}{\code{NULL} (default) or a single number. When given, downsampling
+\item{seed}{\code{NULL} (default) or a single whole number in the integer
+range (\code{abs(seed) <= .Machine$integer.max}). When given, downsampling
 uses \code{set.seed(seed)} so the same reads are picked on every call, and the
 caller's random number stream is restored afterwards. With \code{NULL},
 downsampling draws from the current random number stream.}
@@ -95,14 +100,19 @@ A \code{methylation_data} object (S3 list) with elements:
 \item{reads}{Data.frame with one row per read and columns \code{read_name},
 \code{start}, \code{end}, \code{bam_pos} (alignment start, equal to the BAM POS
 field), \code{bam_end} (alignment end: last reference base covered by the
-CIGAR), \code{strand}, \code{is_supplementary} (logical), \code{sa_chrom} and
-\code{sa_pos} (the first entry of the SA tag: chr and int, NA without
-one), \code{clip_side} (chr: \code{"left"}, \code{"right"}, \code{"both"}, or NA: which
-ends of the CIGAR are soft or hard clipped), \code{sa_side} (chr:
-\code{"left"}, \code{"right"}, \code{"both"}, or NA: the reference flank(s) where a
-supplementary partner joins this alignment), \code{sa_chrom_left} /
-\code{sa_pos_left} and \code{sa_chrom_right} / \code{sa_pos_right} (the partner on
-each flank, NA when that flank has none), and optionally \code{group}.
+CIGAR), \code{strand}, \code{is_supplementary} (logical), \code{sa_chrom}, \code{sa_pos}
+and \code{sa_end} (the first entry of the SA tag: chr, its POS and its
+last reference base from the entry's CIGAR; NA without an SA tag,
+\code{sa_end} also NA when the SA CIGAR cannot be parsed), \code{clip_side}
+(chr: \code{"left"}, \code{"right"}, \code{"both"}, or NA: which ends of the CIGAR
+are soft or hard clipped), \code{sa_side} (chr: \code{"left"}, \code{"right"},
+\code{"both"}, or NA: the reference flank(s) where a supplementary
+partner joins this alignment), \code{sa_chrom_left} / \code{sa_pos_left} /
+\code{sa_end_left} and \code{sa_chrom_right} / \code{sa_pos_right} /
+\code{sa_end_right} (the partner on each flank, NA when that flank has
+none), and optionally \code{group}. Both ends of a partner are kept
+because a VCF breakend's mate piece may start or end at the mate
+position (see the BND overlay of \code{\link[=plot_methylation]{plot_methylation()}}).
 \code{start} and \code{end} are clipped to the queried region; \code{bam_pos} and
 \code{bam_end} keep the full alignment span, which may extend beyond it.
 \code{clip_side} is not where a partner is: adapter and quality trimming

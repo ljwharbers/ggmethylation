@@ -133,3 +133,18 @@ test_that("build_read_panel excludes dots in deletion gaps with show_cigar=TRUE"
   point_data = ggplot2::layer_data(p, i = 2L)
   expect_equal(nrow(point_data), 0L)
 })
+
+test_that("read panels never draw x-axis text; the smooth panel does", {
+  # build_read_panel() had a `show_x_axis` argument that was always FALSE.
+  expect_false("show_x_axis" %in% names(formals(build_read_panel)))
+  reads = data.frame(read_name = "r1", start = 1000L, end = 2000L, strand = "+",
+                     stringsAsFactors = FALSE)
+  sites = data.frame(read_name = "r1", position = 1500L, mod_prob = 0.8,
+                     mod_code = "m", stringsAsFactors = FALSE)
+  p = plot_methylation(make_test_data(reads, sites), show_supplementary = FALSE)
+  # S3 class name before ggplot2 4.0, S7 class name since.
+  is_blank = function(el) inherits(el, c("element_blank", "ggplot2::element_blank"))
+  expect_true(is_blank(p[[1]]$theme$axis.text.x))
+  expect_true(is_blank(p[[1]]$theme$axis.ticks.x))
+  expect_false(is_blank(p[[2]]$theme$axis.text.x))
+})

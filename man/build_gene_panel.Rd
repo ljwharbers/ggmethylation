@@ -38,5 +38,9 @@ using the same greedy interval-scheduling algorithm as the read panel.
 Geometry extending past the visible region is pre-clipped so that partial
 genes still show their exon/CDS/UTR boxes rather than just a thin intron
 line.
+
+Strand arrows sit in the visible part of each intron (introns come from the
+unclipped exons, so a view inside an intron still gets one); a transcript
+with no visible intron gets a white arrow on its widest visible exon.
 }
 \keyword{internal}

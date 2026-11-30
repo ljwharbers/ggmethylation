@@ -228,11 +228,11 @@ test_that("call_threshold gives binary calls and a fraction-methylated panel", {
   # Inserted bases are all called methylated: their line is exactly 1.
   mid = sm[sm$x >= 1000 & sm$x <= 1049, ]
   expect_true(nrow(mid) > 0L && all(abs(mid$y - 1) < 1e-8))
-  expect_equal(p[[2L]]$scales$get_scales("y")$name, "Fraction methylated")
+  expect_equal(p[[2L]]$scales$get_scales("y")$name, "Fraction\nmethylated")
 
   # The continuous panel averages the raw probabilities instead.
   p_cont = plot_insertion_locus(md, locus)
-  expect_equal(p_cont[[2L]]$scales$get_scales("y")$name, "Mean mod. prob.")
+  expect_equal(p_cont[[2L]]$scales$get_scales("y")$name, "Mean modification\nprobability")
   expect_s3_class(p_cont[[1L]]$scales$get_scales("colour"), "ScaleContinuous")
 
   # Ambiguous calls get their own colour.
@@ -287,6 +287,176 @@ test_that("plot_insertion_locus() validates the call and colour arguments", {
                "`colour_high`")
   expect_error(plot_insertion_locus(md, locus, colour_ambiguous = NA_character_),
                "`colour_ambiguous`")
+})
+
+# --- B1: chained loci ---
+
+# Four 300 bp carriers at anchors 100, 109, 118, 127 (one locus, median anchor
+# A = 113, W = 300); each has one inserted-base call, carrier k at offset k,
+# and reference calls at 105 and 120. n1 spans the locus.
+chain_md = function() {
+  rn = c("c1", "c2", "c3", "c4", "n1")
+  reads = data.frame(
+    read_name = rn, start = 1L, end = 400L, bam_pos = 1L, bam_end = 400L,
+    strand = "+", is_supplementary = FALSE, sa_chrom = NA_character_,
+    sa_pos = NA_integer_, clip_side = NA_character_, stringsAsFactors = FALSE
+  )
+  anchors = c(100L, 109L, 118L, 127L)
+  cf = data.frame(
+    type = "I", ref_start = anchors, ref_end = NA_integer_,
+    query_start = anchors, query_end = anchors + 299L, length = 300L,
+    read_name = rn[1:4], stringsAsFactors = FALSE
+  )
+  sites = expand.grid(position = c(105L, 120L), read_name = rn,
+                      stringsAsFactors = FALSE)
+  sites$mod_prob = 0.5
+  sites$mod_code = "m"
+  ins = data.frame(
+    read_name = rn[1:4], ref_anchor = anchors, query_pos = anchors + 1:4,
+    ins_offset = 1:4, ins_length = 300L, mod_prob = 0.5, mod_code = "m",
+    stringsAsFactors = FALSE
+  )
+  structure(
+    list(reads = reads, sites = sites, insertion_sites = ins,
+         region = GenomicRanges::GRanges("chr1", IRanges::IRanges(1L, 2000L)),
+         mod_code = "m", group_tag = NULL, cigar_features = cf),
+    class = "methylation_data"
+  )
+}
+
+test_that("every carrier of a chained locus has its inserted bases drawn (B1)", {
+  md = chain_md()
+  locus = list_insertion_loci(md, tol_pos = 10L, min_reads = 2L)
+  expect_equal(locus$anchor_pos, 113L)
+  p = plot_insertion_locus(md, locus, flank = 100L, show_smoothed = FALSE)
+  seg = layer_of(p, "GeomSegment")
+  # Inserted base k of carrier k sits at A + k - 1, whatever the carrier's
+  # own anchor; reference calls keep the locus-wide mapping (105 stays at 105,
+  # 120 >= A moves to 420) for every read.
+  expect_setequal(unique(seg$x), c(105, 113, 114, 115, 116, 420))
+  ins_x = seg[seg$x %in% 113:116, ]
+  expect_equal(nrow(ins_x), 4L)
+  expect_equal(length(unique(round(abs(ins_x$y)))), 4L)  # one per carrier lane
+
+  # A row without the new columns (older output) still plots, silently, with
+  # the old selection: calls within tol_pos of A only (carriers at 109, 118).
+  old_row = locus[, setdiff(names(locus), c("carrier_anchors", "anchor_min",
+                                            "anchor_max"))]
+  expect_silent(p_old <- plot_insertion_locus(md, old_row, flank = 100L,
+                                                  show_smoothed = FALSE))
+  seg_old = layer_of(p_old, "GeomSegment")
+  expect_setequal(unique(seg_old$x), c(105, 114, 115, 420))
+})
+
+# --- B3: the window stops at the region ---
+
+test_that("the window is clipped to the region of `data` (B3)", {
+  md = pil_md()
+  locus = pil_locus(md)
+  xr = function(q) ggplot2::ggplot_build(q)$layout$panel_params[[1L]]$x.range
+  # The default object's region (1-2000) holds the whole window: no message.
+  expect_no_message(plot_insertion_locus(md, locus))
+
+  # Region ends at 1100: reads (aligned 800-1200, `end` clipped to 1100) have
+  # calls only up to 1100, i.e. x = 1150 in the right flank.
+  md$region = GenomicRanges::GRanges("chr1", IRanges::IRanges(1L, 1100L))
+  md$reads$bam_end = 1200L
+  md$reads$end = 1100L
+  expect_message(p <- plot_insertion_locus(md, locus), "shortened.*chr1:800-1100")
+  expect_equal(xr(p[[1L]]), c(799.5, 1150.5))
+  expect_equal(xr(p[[2L]]), c(799.5, 1150.5))
+  polys = layer_of(p[[1L]], "GeomPolygon")
+  expect_equal(max(polys$x), 1150.5)
+  sm = layer_of(p[[2L]], "GeomLine")
+  expect_lte(max(sm$x), 1150.5)
+  # The right flank's axis breaks stay inside the shortened window.
+  br = ggplot2::ggplot_build(p[[2L]])$layout$panel_params[[1L]]$x$get_breaks()
+  expect_true(all(br[!is.na(br)] <= 1150.5))
+  # A short flank does not crowd its labels: breaks at least 6% of the window
+  # apart.
+  expect_gte(min(diff(sort(br[!is.na(br)]))), 0.06 * 351)
+  md$region = GenomicRanges::GRanges("chr1", IRanges::IRanges(1L, 1050L))
+  p = suppressMessages(plot_insertion_locus(md, locus, show_smoothed = FALSE))
+  br = ggplot2::ggplot_build(p)$layout$panel_params[[1L]]$x$get_breaks()
+  expect_gte(min(diff(sort(br[!is.na(br)]))), 0.06 * 301)
+
+  # Region starting at the anchor: no left flank, the insertion block starts
+  # the window.
+  md = pil_md()
+  md$region = GenomicRanges::GRanges("chr1", IRanges::IRanges(1000L, 2000L))
+  p = suppressMessages(plot_insertion_locus(md, locus))
+  expect_equal(xr(p[[1L]]), c(999.5, 1249.5))
+  expect_equal(xr(p[[2L]]), c(999.5, 1249.5))
+
+  # Clipped on the left: region starts at 950.
+  md = pil_md()
+  md$region = GenomicRanges::GRanges("chr1", IRanges::IRanges(950L, 2000L))
+  expect_message(p <- plot_insertion_locus(md, locus, show_smoothed = FALSE),
+                 "chr1:950-1199")
+  expect_equal(xr(p), c(949.5, 1249.5))
+  expect_equal(min(layer_of(p, "GeomPolygon")$x), 949.5)
+})
+
+test_that("an unshortened window keeps its flank labels (B3)", {
+  # Default flank with a long insertion: 50 bp breaks are not thinned.
+  ax = .stitched_axis(1000L, 300L, 800L, 1199L)
+  expect_equal(ax$breaks[ax$breaks < 999.5], c(850, 900, 950))
+  expect_equal(ax$breaks[ax$breaks > 1299.5] - 300, c(1000, 1050, 1100, 1150))
+})
+
+# --- B5: lanes are packed on what is drawn ---
+
+test_that("reads sharing a lane do not overlap as drawn (B5)", {
+  # Carriers a (aligned 1-105, insertion at 100) and b (120-400, at 127) do
+  # not overlap on the reference, 15 bp apart; with tol_pos 30 they form one
+  # locus (A = 113). Drawn, both insertion blocks fill x 112.5-412.5, and a's
+  # arrowhead (3% of the window, here 15 bp) reaches past 120.
+  md = pil_md()
+  md$reads = md$reads[1:2, ]
+  md$reads$read_name = c("a", "b")
+  md$reads$start = md$reads$bam_pos = c(1L, 120L)
+  md$reads$end = c(105L, 400L)
+  md$reads$bam_end = md$reads$end
+  md$cigar_features = md$cigar_features[1:2, ]
+  md$cigar_features$read_name = c("a", "b")
+  md$cigar_features$ref_start = c(100L, 127L)
+  md$cigar_features$length = 300L
+  md$sites = md$sites[0L, ]
+  md$insertion_sites = md$insertion_sites[0L, ]
+  locus = list_insertion_loci(md, tol_pos = 30L, min_reads = 2L)
+  expect_equal(locus$anchor_pos, 113L)
+  p = plot_insertion_locus(md, locus, flank = 100L, show_smoothed = FALSE)
+  polys = layer_of(p, "GeomPolygon")
+  # One row per polygon (read segment, arrowhead included): lane and x range.
+  pg = do.call(rbind, lapply(split(polys, polys$group), function(d) {
+    data.frame(lane = round(mean(abs(d$y))), lo = min(d$x), hi = max(d$x))
+  }))
+  expect_equal(length(unique(pg$lane)), 2L)
+  # No two polygons of one lane overlap (adjacent segments of a read touch).
+  for (ln in unique(pg$lane)) {
+    d = pg[pg$lane == ln, ]
+    d = d[order(d$lo), ]
+    expect_true(all(utils::tail(d$lo, -1L) >= utils::head(d$hi, -1L)))
+  }
+})
+
+test_that("the lane gap leaves room for the arrowhead (B5)", {
+  # Two non-carriers that do not overlap on the reference, 12 bp apart (n1
+  # ends at 1010, n2 starts at 1022), on the + strand. Built by hand (the
+  # locus row comes from the unmodified object, so its non-carriers need not
+  # span the locus) to reach the packing directly.
+  md = pil_md()
+  md$reads$start = md$reads$bam_pos = c(800L, 800L, 800L, 800L, 1022L)
+  md$reads$end = md$reads$bam_end = c(1200L, 1200L, 1200L, 1010L, 1200L)
+  locus = pil_locus(pil_md())
+  p = plot_insertion_locus(md, locus, show_smoothed = FALSE)
+  polys = layer_of(p, "GeomPolygon")
+  noncarrier = polys[polys$fill == "#999999", ]
+  # The arrowhead is 0.03 * 450 = 13.5 bp wide: n1 is drawn to x = 1060.5
+  # plus its arrowhead (1074), n2 from 1071.5. A 10 bp gap shares the lane and
+  # the arrowhead covers n2's start; a gap of two arrowheads, max(10, 27), keeps them apart (two
+  # arrowheads can face each other).
+  expect_equal(length(unique(round(abs(noncarrier$y)))), 2L)
 })
 
 test_that("list_insertion_loci() validates its arguments (I7)", {

@@ -8,9 +8,12 @@
 # Usage (from the repository root):
 #   Rscript tools/diagnose_site_coverage.R [bam] [region] [out_tsv]
 #
-# Defaults to the standard test BAM and a 3 kb region on chr22. The
+# Defaults to the shipped synthetic fixture (inst/extdata/synthetic.bam, so
+# run it from the repository root) and its region chr1:1000-7000. The
 # per-category table is written to `out_tsv` (default:
-# site_coverage_classification.tsv in tempdir()).
+# site_coverage_classification.tsv in tempdir()). Calls on inserted bases
+# (CIGAR I) have no reference position; they are counted separately, from
+# $insertion_sites.
 
 library(ggmethylation)
 library(Rsamtools)
@@ -99,8 +102,10 @@ if (length(md_list) == 0L) {
 #   call              — position present in $sites for this read
 #   canonical-no-call — read has canonical base at this ref pos but no $sites entry
 #   non-canonical     — read has a non-canonical (SNV/error) base at this ref pos
-#   inside-insertion  — position is inside a CIGAR I interval for this read
 #   deletion-outside  — position inside D/N or outside the read's alignment span
+# A reference position is never inside an insertion: the base at an insertion
+# anchor is an ordinary aligned base. Calls on inserted bases are in
+# $insertion_sites and are reported after the table.
 
 classify_read_pos = function(md) {
   reads     = md$reads
@@ -142,6 +147,9 @@ classify_read_pos = function(md) {
     cigar  = cigars[rname]
     bam_pos = reads$bam_pos[i]
     seq_str = seqs[rname]
+    # SEQ is reverse-complemented for reverse-strand alignments, so the
+    # canonical base of the original read shows as its complement there.
+    want_base = if (reads$strand[i] == "-") chartr("ACGT", "TGCA", canon_base) else canon_base
 
     # Positions to classify for this read
     pos_here = multi_pos[multi_pos >= rstart & multi_pos <= rend]
@@ -149,12 +157,6 @@ classify_read_pos = function(md) {
 
     # Sites present in $sites for this read
     called_pos = sites$position[sites$read_name == rname]
-
-    # Insertions for this read (ref_start = anchor before insertion)
-    ins_anchors = if (nrow(cf) > 0L) {
-      cf_read = cf[cf$read_name == rname & cf$type == "I", , drop = FALSE]
-      if (nrow(cf_read) > 0L) cf_read$ref_start else integer(0)
-    } else integer(0)
 
     # Deletions / skipped regions for this read
     del_rows = if (nrow(cf) > 0L) {
@@ -169,16 +171,13 @@ classify_read_pos = function(md) {
           any(p >= del_rows$ref_start & p <= del_rows$ref_end, na.rm = TRUE))
         return("deletion-outside")
 
-      # Check if position is an insertion anchor (ref pos just before insertion)
-      if (p %in% ins_anchors) return("inside-insertion")
-
       # Map ref position to query position to inspect the base
-      q_pos = ggmethylation:::ref_to_seq(cigar, bam_pos, p)
+      q_pos = ggmethylation:::.ref_to_query(cigar, bam_pos, p)
       if (is.na(q_pos) || q_pos < 1L || q_pos > nchar(seq_str))
         return("deletion-outside")
 
       read_base = toupper(substr(seq_str, q_pos, q_pos))
-      if (read_base == canon_base) "canonical-no-call" else "non-canonical"
+      if (read_base == want_base) "canonical-no-call" else "non-canonical"
     }, character(1L))
   })
 
@@ -198,8 +197,11 @@ all_results = lapply(names(md_list), function(mc) {
   cat(sprintf("=== mod_code '%s': site-coverage classification ===\n", mc))
   tab = classify_read_pos(md_list[[mc]])
   print(tab, row.names = FALSE)
-  cat(sprintf("Total (read x position) pairs assessed: %d\n\n",
+  cat(sprintf("Total (read x position) pairs assessed: %d\n",
               sum(tab$n)))
+  ins = md_list[[mc]]$insertion_sites
+  cat(sprintf("Calls on inserted bases ($insertion_sites, not classified): %d in %d read(s)\n\n",
+              nrow(ins), length(unique(ins$read_name))))
   cbind(mod_code = mc, tab)
 })
 
@@ -218,7 +220,7 @@ cat("  call              — position present in $sites (basecaller listed it)\n
 cat("  canonical-no-call — read has the canonical base but basecaller did not list it\n")
 cat("                      (basecaller omission; fix: basecaller should use '.' flag)\n")
 cat("  non-canonical     — read has a different base at this position (SNV/error)\n")
-cat("  inside-insertion  — position is inside a CIGAR I interval for this read\n")
-cat("                      (present in $insertion_sites, not $sites — by design)\n")
 cat("  deletion-outside  — position inside D/N or outside the read's alignment span\n")
 cat("                      (read genuinely has no base here — not a bug)\n")
+cat("Calls on inserted bases (CIGAR I) have no reference position: they are in\n")
+cat("$insertion_sites, not $sites, by design, and are counted separately above.\n")

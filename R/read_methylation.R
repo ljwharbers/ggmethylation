@@ -28,8 +28,10 @@
 #'   are allowed. A contig that is not in the BAM header is an error (check
 #'   the naming, e.g. `chr1` vs `1`); a region without reads gives a warning
 #'   and an empty object.
-#' @param mod_code Character. Modification code from the MM tag (default `"m"`
-#'   for 5-methylcytosine).
+#' @param mod_code Character vector. Modification code(s) from the MM tag
+#'   (default `"m"` for 5-methylcytosine), without `NA` or empty strings; a
+#'   numeric ChEBI code is given as a string (e.g. `"76792"`). A factor is
+#'   taken as its labels; repeated codes are dropped.
 #' @param group_tag Character or NULL. Two-character BAM tag used to group
 #'   reads (e.g. `"HP"` for haplotype, `"RG"` for read group). NULL disables
 #'   grouping.
@@ -40,25 +42,27 @@
 #'   by the base they carry at an SNV instead of by a BAM tag: reads with the
 #'   `ref` base form group `"REF"`, reads with `alt` form `"ALT"`, and all
 #'   other reads are dropped. `ref` and `alt` must be different bases from
-#'   A, C, G, T and `position` must lie inside `region`. Cannot be combined
-#'   with `group_tag`.
+#'   A, C, G, T and `position` must be a whole number inside `region`.
+#'   Cannot be combined with `group_tag`.
 #' @param max_reads Integer. Maximum number of reads to return (default 200):
 #'   a whole number >= 1, or `Inf` for no cap. If more reads overlap the
 #'   region, a random subset is kept (see `seed`).
 #' @param per_group_downsample Logical. When `TRUE` and grouping is active
 #'   (via `group_tag` or `snv`), the `max_reads` cap is applied
 #'   independently per group, and reads without a group (`NA`, e.g.
-#'   unphased reads) are **dropped**. When `FALSE` (default), one global cap
+#'   unphased reads) are **dropped** (with a warning and an empty object when
+#'   no read with a group is left). When `FALSE` (default), one global cap
 #'   is applied to all reads.
-#' @param min_mapq Integer. Minimum mapping quality (MAPQ) threshold
-#'   (default \code{0L}, no filtering). Reads with MAPQ below this value,
+#' @param min_mapq Integer. Minimum mapping quality (MAPQ) threshold, a
+#'   whole number >= 0 (default \code{0L}, no filtering). Reads with MAPQ below this value,
 #'   or with missing MAPQ, are excluded before MM/ML parsing.
-#' @param strand_filter Character vector. Which strands to include. One or
-#'   both of \code{"+"} and \code{"-"} (default \code{c("+", "-")}, both
-#'   strands). Use \code{"+"} or \code{"-"} alone to restrict to a single
-#'   strand.
+#' @param strand_filter Character vector or `NULL`. Which strands to include.
+#'   One or both of \code{"+"} and \code{"-"} (default \code{c("+", "-")},
+#'   both strands); `NULL` also means both strands. Use \code{"+"} or
+#'   \code{"-"} alone to restrict to a single strand. Anything else (another
+#'   value, `NA`, an empty vector) is an error.
 #' @param min_read_length Integer. Minimum read length in reference-space
-#'   base pairs (default \code{0L}, no filtering). Reads shorter than this
+#'   base pairs, a whole number >= 0 (default \code{0L}, no filtering). Reads shorter than this
 #'   value are excluded before MM/ML parsing.
 #' @param drop_na_group Logical. When `TRUE` and `group_tag` is set, reads
 #'   where the tag is absent (i.e. group is `NA`) are removed before
@@ -70,7 +74,8 @@
 #' @param include_qc_fail Logical. When `TRUE`, alignments flagged as not
 #'   passing quality controls (FLAG 0x200) are read too. Default `FALSE`
 #'   skips them.
-#' @param seed `NULL` (default) or a single number. When given, downsampling
+#' @param seed `NULL` (default) or a single whole number in the integer
+#'   range (`abs(seed) <= .Machine$integer.max`). When given, downsampling
 #'   uses `set.seed(seed)` so the same reads are picked on every call, and the
 #'   caller's random number stream is restored afterwards. With `NULL`,
 #'   downsampling draws from the current random number stream.
@@ -80,14 +85,19 @@
 #'     \item{reads}{Data.frame with one row per read and columns `read_name`,
 #'       `start`, `end`, `bam_pos` (alignment start, equal to the BAM POS
 #'       field), `bam_end` (alignment end: last reference base covered by the
-#'       CIGAR), `strand`, `is_supplementary` (logical), `sa_chrom` and
-#'       `sa_pos` (the first entry of the SA tag: chr and int, NA without
-#'       one), `clip_side` (chr: `"left"`, `"right"`, `"both"`, or NA: which
-#'       ends of the CIGAR are soft or hard clipped), `sa_side` (chr:
-#'       `"left"`, `"right"`, `"both"`, or NA: the reference flank(s) where a
-#'       supplementary partner joins this alignment), `sa_chrom_left` /
-#'       `sa_pos_left` and `sa_chrom_right` / `sa_pos_right` (the partner on
-#'       each flank, NA when that flank has none), and optionally `group`.
+#'       CIGAR), `strand`, `is_supplementary` (logical), `sa_chrom`, `sa_pos`
+#'       and `sa_end` (the first entry of the SA tag: chr, its POS and its
+#'       last reference base from the entry's CIGAR; NA without an SA tag,
+#'       `sa_end` also NA when the SA CIGAR cannot be parsed), `clip_side`
+#'       (chr: `"left"`, `"right"`, `"both"`, or NA: which ends of the CIGAR
+#'       are soft or hard clipped), `sa_side` (chr: `"left"`, `"right"`,
+#'       `"both"`, or NA: the reference flank(s) where a supplementary
+#'       partner joins this alignment), `sa_chrom_left` / `sa_pos_left` /
+#'       `sa_end_left` and `sa_chrom_right` / `sa_pos_right` /
+#'       `sa_end_right` (the partner on each flank, NA when that flank has
+#'       none), and optionally `group`. Both ends of a partner are kept
+#'       because a VCF breakend's mate piece may start or end at the mate
+#'       position (see the BND overlay of [plot_methylation()]).
 #'       `start` and `end` are clipped to the queried region; `bam_pos` and
 #'       `bam_end` keep the full alignment span, which may extend beyond it.
 #'       `clip_side` is not where a partner is: adapter and quality trimming
@@ -164,12 +174,8 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
                              include_qc_fail = FALSE,
                              seed = NULL) {
   # --- 1. Validate inputs ---
-  mod_code = as.character(mod_code)          # coerce in case of factor
-  if (length(mod_code) == 0L || anyNA(mod_code) || any(!nzchar(mod_code))) {
-    stop("`mod_code` must be a non-empty character vector of modification codes.",
-         call. = FALSE)
-  }
-  mod_code = unique(mod_code)                # drop accidental duplicates
+  if (is.factor(mod_code)) mod_code = as.character(mod_code)
+  mod_code = unique(.check_character(mod_code, "mod_code"))  # drop accidental duplicates
 
   .check_string(bam, "bam")
   if (!is.null(group_tag)) {
@@ -183,18 +189,22 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   if (!is.null(group_tag) && !is.null(snv)) {
     stop("`group_tag` and `snv` are mutually exclusive.", call. = FALSE)
   }
-  strand_filter = match.arg(strand_filter, choices = c("+", "-"), several.ok = TRUE)
+  strand_filter = .check_character(strand_filter, "strand_filter", choices = c("+", "-"),
+                                   allow_null = TRUE)
+  strand_filter = if (is.null(strand_filter)) c("+", "-") else unique(strand_filter)
   max_reads = .check_number(max_reads, "max_reads", min = 1, whole = TRUE,
                             allow_inf = TRUE)
-  .check_number(min_mapq, "min_mapq", min = 0)
-  .check_number(min_read_length, "min_read_length", min = 0)
+  int_max = .Machine$integer.max
+  min_mapq = .check_number(min_mapq, "min_mapq", min = 0, max = int_max, whole = TRUE)
+  min_read_length = .check_number(min_read_length, "min_read_length", min = 0,
+                                  max = int_max, whole = TRUE)
   .check_flag(per_group_downsample, "per_group_downsample")
   .check_flag(drop_na_group, "drop_na_group")
   .check_flag(include_duplicates, "include_duplicates")
   .check_flag(include_qc_fail, "include_qc_fail")
-  if (!is.null(seed)) .check_number(seed, "seed", min = -Inf)
-  min_mapq = as.integer(min_mapq)
-  min_read_length = as.integer(min_read_length)
+  if (!is.null(seed)) {
+    seed = .check_number(seed, "seed", min = -int_max, max = int_max, whole = TRUE)
+  }
   gr = region_to_granges(region)
   snv = .check_snv(snv, gr)
   validate_bam_index(bam)
@@ -270,10 +280,16 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   }
 
   # --- 6. Downsample ---
-  reads = .with_seed(seed, .downsample_reads(
-    reads, max_reads, per_group = per_group_downsample && !is.null(group_tag)
-  ))
+  per_group = per_group_downsample && !is.null(group_tag)
+  reads = .with_seed(seed, .downsample_reads(reads, max_reads, per_group = per_group))
   rownames(reads) = NULL
+  if (nrow(reads) == 0L) {
+    # Only per-group downsampling can empty the table: it drops reads
+    # without a group.
+    warning("No reads with a group remain for `per_group_downsample = TRUE`, ",
+            "which drops reads without a group.", call. = FALSE)
+    return(empty_methylation_data(gr, mod_code, result_tag, snv$position))
+  }
 
   # --- 7. Parse MM/ML tags and CIGARs ---
   parsed = .parse_read_mods(bam_data, reads, mod_code)
@@ -332,7 +348,6 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   snv = as.list(snv)
   ok = all(c("position", "ref", "alt") %in% names(snv)) &&
     all(lengths(snv[c("position", "ref", "alt")]) == 1L) &&
-    !is.na(suppressWarnings(as.integer(snv$position))) &&
     is.character(snv$ref) && is.character(snv$alt) &&
     !anyNA(c(snv$ref, snv$alt)) &&
     all(nchar(c(snv$ref, snv$alt)) == 1L)
@@ -348,7 +363,8 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   if (ref == alt) {
     stop("`snv$ref` and `snv$alt` must differ.", call. = FALSE)
   }
-  position = as.integer(snv$position)
+  position = .check_number(snv$position, "snv$position", min = 1,
+                           max = .Machine$integer.max, whole = TRUE)
   if (!is.null(gr) &&
         (position < GenomicRanges::start(gr) || position > GenomicRanges::end(gr))) {
     stop("`snv$position` (", position, ") is outside the region ",
@@ -387,7 +403,7 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
 .mm_codes = function(mm) {
   mm = unique(mm[!is.na(mm)])
   specs = unique(sub(",.*$", "", trimws(unlist(strsplit(mm, ";", fixed = TRUE)))))
-  codes = sub("^[ACGTUN][+-]([A-Za-z]+|[0-9]+)[.?]?$", "\\1", specs)
+  codes = sub(.mm_entry_regex, "\\3", specs)
   codes = codes[codes != specs]
   unique(unlist(lapply(codes, function(cd) {
     if (grepl("^[0-9]+$", cd)) cd else strsplit(cd, "")[[1L]]
@@ -427,12 +443,13 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
 # supplementary flag, first SA partner, clip side and the SA partner per
 # flank (.sa_columns()), plus `.idx` (row index into `bam_data`).
 .bam_reads = function(bam_data) {
+  bam_end = bam_data$pos + cigar_ref_width(bam_data$cigar) - 1L
   reads = data.frame(
     read_name = bam_data$qname,
     start     = bam_data$pos,
-    end       = bam_data$pos + cigar_ref_width(bam_data$cigar) - 1L,
+    end       = bam_end,
     bam_pos   = bam_data$pos,
-    bam_end   = bam_data$pos + cigar_ref_width(bam_data$cigar) - 1L,
+    bam_end   = bam_end,
     strand    = as.character(bam_data$strand),
     stringsAsFactors = FALSE
   )
@@ -443,9 +460,10 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   sa = .sa_columns(bam_data$cigar, reads$strand, bam_data$tag[["SA"]])
   reads$sa_chrom  = sa$sa_chrom
   reads$sa_pos    = sa$sa_pos
+  reads$sa_end    = sa$sa_end
   reads$clip_side = detect_clip_side(bam_data$cigar)
-  sa_flanks = c("sa_side", "sa_chrom_left", "sa_pos_left",
-                "sa_chrom_right", "sa_pos_right")
+  sa_flanks = c("sa_side", "sa_chrom_left", "sa_pos_left", "sa_end_left",
+                "sa_chrom_right", "sa_pos_right", "sa_end_right")
   reads[sa_flanks] = sa[sa_flanks]
 
   # When a primary and its supplementary alignment(s) both fall in the region
@@ -475,7 +493,7 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
     keep = keep & reads$strand %in% strand_filter
   }
   if (min_read_length > 0L) {
-    keep = keep & cigar_ref_width(bam_data$cigar[reads$.idx]) >= min_read_length
+    keep = keep & reads$bam_end - reads$bam_pos + 1L >= min_read_length
   }
   if (all(keep)) return(reads)
 
@@ -491,19 +509,19 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   reads[keep, , drop = FALSE]
 }
 
-# "REF" / "ALT" / NA per read, from the base each read carries at `position`.
+# "REF" / "ALT" / NA per read, from the base each read carries at `position`
+# (rows `idx` of `bam_data`). The sequences are converted in one call; each
+# read's CIGAR is walked by .ref_to_query().
 .snv_genotype = function(bam_data, idx, position, ref_base, alt_base) {
-  bases = vapply(idx, function(i) {
-    seq_str = as.character(bam_data$seq[[i]])
-    q_pos = ref_to_seq(bam_data$cigar[i], bam_data$pos[i], position)
-    if (!is.na(q_pos) && q_pos >= 1L && q_pos <= nchar(seq_str)) {
-      toupper(substr(seq_str, q_pos, q_pos))
-    } else {
-      NA_character_
-    }
-  }, character(1L))
-  ifelse(bases == toupper(ref_base), "REF",
-         ifelse(bases == toupper(alt_base), "ALT", NA_character_))
+  seqs = as.character(bam_data$seq[idx])
+  q_pos = vapply(seq_along(idx), function(j) {
+    .ref_to_query(bam_data$cigar[idx[j]], bam_data$pos[idx[j]], position)
+  }, integer(1L))
+  ok = !is.na(q_pos) & q_pos >= 1L & q_pos <= nchar(seqs)
+  bases = rep(NA_character_, length(idx))
+  bases[ok] = substring(seqs[ok], q_pos[ok], q_pos[ok])
+  # "other" and a base that cannot be read are no group.
+  unname(c(ref = "REF", alt = "ALT")[.classify_allele(bases, ref_base, alt_base)])
 }
 
 # Keep at most `max_reads` reads, sampled at random (in original order). With
@@ -598,22 +616,18 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   )
 }
 
-# Attach each inserted-base call (query_pos, mod_prob, mod_code) to the CIGAR
-# `I` operation it sits in: the reference anchor, insertion length and 1-based
-# offset within it.
+# Attach each inserted-base call (query_pos, mod_prob, mod_code, ins_op from
+# .parse_mods()) to the CIGAR `I` operation it sits in (row `ins_op` of `dc`):
+# the reference anchor, insertion length and 1-based offset within it.
 .anchor_insertion_sites = function(ins, dc, read_name) {
-  i_rows = dc[dc$type == "I", , drop = FALSE]
-  if (nrow(ins) == 0L || nrow(i_rows) == 0L) return(.empty_insertion_sites())
-  op = vapply(ins$query_pos, function(qp) {
-    m = which(qp >= i_rows$query_start & qp <= i_rows$query_end)
-    if (length(m) == 0L) NA_integer_ else m[1L]
-  }, integer(1L))
+  if (nrow(ins) == 0L) return(.empty_insertion_sites())
+  op = ins$ins_op
   data.frame(
     read_name  = read_name,
-    ref_anchor = i_rows$ref_start[op],
+    ref_anchor = dc$ref_start[op],
     query_pos  = ins$query_pos,
-    ins_offset = ins$query_pos - i_rows$query_start[op] + 1L,
-    ins_length = i_rows$length[op],
+    ins_offset = ins$query_pos - dc$query_start[op] + 1L,
+    ins_length = dc$length[op],
     mod_prob   = ins$mod_prob,
     mod_code   = ins$mod_code,
     stringsAsFactors = FALSE
@@ -632,12 +646,15 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
     is_supplementary = logical(0L),
     sa_chrom         = character(0L),
     sa_pos           = integer(0L),
+    sa_end           = integer(0L),
     clip_side        = character(0L),
     sa_side          = character(0L),
     sa_chrom_left    = character(0L),
     sa_pos_left      = integer(0L),
+    sa_end_left      = integer(0L),
     sa_chrom_right   = character(0L),
     sa_pos_right     = integer(0L),
+    sa_end_right     = integer(0L),
     stringsAsFactors = FALSE
   )
 }
@@ -726,19 +743,51 @@ empty_methylation_data = function(gr, mod_code, group_tag, snv_position = NULL) 
 }
 
 # Per-group read counts and mean/median modification probability, one row per
-# non-NA group in sorted order (NULL when there are no groups).
+# non-NA group in sorted order (NULL when there are no groups). With more than
+# one code in `x$mod_code` the probabilities of different modifications are
+# not pooled: one row per group and code (column `mod_code`, codes in
+# `x$mod_code` order; NA means for a code without sites in that group).
 .group_stats = function(x) {
   groups = sort(unique(x$reads$group[!is.na(x$reads$group)]))
+  by_code = length(x$mod_code) > 1L
+  stat = function(f, mods) if (length(mods) > 0L) f(mods, na.rm = TRUE) else NA_real_
   do.call(rbind, lapply(groups, function(g) {
-    mods = x$sites$mod_prob[!is.na(x$sites$group) & x$sites$group == g]
-    data.frame(
-      group           = g,
-      n_reads         = sum(x$reads$group == g, na.rm = TRUE),
-      mean_mod_prob   = if (length(mods) > 0L) mean(mods, na.rm = TRUE) else NA_real_,
-      median_mod_prob = if (length(mods) > 0L) stats::median(mods, na.rm = TRUE) else NA_real_,
-      stringsAsFactors = FALSE
-    )
+    in_g = !is.na(x$sites$group) & x$sites$group == g
+    codes = if (by_code) x$mod_code else NA_character_
+    rows = lapply(codes, function(cd) {
+      keep = if (by_code) in_g & x$sites$mod_code %in% cd else in_g
+      mods = x$sites$mod_prob[keep]
+      data.frame(
+        group           = g,
+        mod_code        = cd,
+        n_reads         = sum(x$reads$group == g, na.rm = TRUE),
+        mean_mod_prob   = stat(mean, mods),
+        median_mod_prob = stat(stats::median, mods),
+        stringsAsFactors = FALSE
+      )
+    })
+    out = do.call(rbind, rows)
+    if (!by_code) out$mod_code = NULL
+    out
   }))
+}
+
+# Mean modification probability over all sites (4 decimals; NA without
+# sites). With more than one code in `x$mod_code`, one mean per code, named by
+# code, instead of a mean pooled over different modifications.
+.overall_mean_mod_prob = function(x) {
+  code_mean = function(keep) {
+    p = x$sites$mod_prob[keep]
+    if (length(p) > 0L) round(mean(p, na.rm = TRUE), 4L) else NA_real_
+  }
+  if (length(x$mod_code) <= 1L) return(code_mean(rep(TRUE, nrow(x$sites))))
+  vapply(x$mod_code, function(cd) code_mean(x$sites$mod_code %in% cd), numeric(1L))
+}
+
+# "0.52", or "m 0.52, h 0.10" for a named per-code vector; NA as `na`.
+.format_mod_means = function(means, na = "NA") {
+  txt = ifelse(is.na(means), na, sprintf("%.2f", means))
+  if (is.null(names(means))) txt else paste(names(means), txt, collapse = ", ")
 }
 
 # Reference span of each read's full alignment (`bam_end - bam_pos + 1`), not
@@ -755,7 +804,9 @@ empty_methylation_data = function(gr, mod_code, group_tag, snv_position = NULL) 
 #' Print a methylation_data object
 #'
 #' The median aligned length is the reference span of each read's full
-#' alignment, not of the part inside the queried region.
+#' alignment, not of the part inside the queried region. For grouped data
+#' the mean modification probability of each group is shown, one per code
+#' when the object holds several modification codes.
 #'
 #' @param x A `methylation_data` object.
 #' @param ... Additional arguments (ignored).
@@ -785,11 +836,14 @@ print.methylation_data = function(x, ...) {
 
   if (!is.null(x$group_tag)) {
     stats_df = .group_stats(x)
-    n_groups = if (is.null(stats_df)) 0L else nrow(stats_df)
-    cat(sprintf("Group tag: %s (%d groups)\n", x$group_tag, n_groups))
-    for (i in seq_len(n_groups)) {
-      cat(sprintf("  %s: %d reads, mean methylation %.2f\n", stats_df$group[i],
-                  stats_df$n_reads[i], round(stats_df$mean_mod_prob[i], 2L)))
+    groups = if (is.null(stats_df)) character(0) else unique(stats_df$group)
+    cat(sprintf("Group tag: %s (%d groups)\n", x$group_tag, length(groups)))
+    for (g in groups) {
+      rows = stats_df[stats_df$group == g, , drop = FALSE]
+      means = round(rows$mean_mod_prob, 2L)
+      if ("mod_code" %in% names(rows)) names(means) = rows$mod_code
+      cat(sprintf("  %s: %d reads, mean methylation %s\n", g, rows$n_reads[1L],
+                  .format_mod_means(means)))
     }
   }
 
@@ -808,7 +862,15 @@ print.methylation_data = function(x, ...) {
 #'   `group_tag`, `strand` (data frame of reads per strand), `read_length`
 #'   (list of `min`, `median` and `max` aligned length in bp: the reference
 #'   span of each read's full alignment, `NA` without reads), `groups`
-#'   (per-group data frame or `NULL`) and `overall_mean_mod_prob`.
+#'   (per-group data frame with `group`, `n_reads`, `mean_mod_prob` and
+#'   `median_mod_prob`, or `NULL`) and `overall_mean_mod_prob` (mean
+#'   modification probability over all sites, `NA` without sites).
+#'
+#'   With more than one modification code (e.g. `mod_code = c("m", "h")`)
+#'   the probabilities of different modifications are not pooled:
+#'   `overall_mean_mod_prob` is a numeric vector with one mean per code,
+#'   named by code, and `groups` has one row per group and code, with an
+#'   extra `mod_code` column after `group`. A code without sites gets `NA`.
 #' @examples
 #' bam = system.file("extdata", "synthetic.bam", package = "ggmethylation")
 #' md = read_methylation(bam, "chr1:1000-7000", group_tag = "HP")
@@ -833,9 +895,7 @@ summary.methylation_data = function(object, ...) {
   else
     list(median = NA_integer_, min = NA_integer_, max = NA_integer_)
 
-  overall_mean = if (nrow(object$sites) > 0L)
-    round(mean(object$sites$mod_prob, na.rm = TRUE), 4L)
-  else NA_real_
+  overall_mean = .overall_mean_mod_prob(object)
 
   groups_df = NULL
   if (!is.null(object$group_tag)) {
@@ -887,8 +947,7 @@ print.summary.methylation_data = function(x, ...) {
   cat(sprintf("Sites:             %d\n", x$n_sites))
   cat(sprintf("Modification:      %s\n", paste(x$mod_code, collapse = ", ")))
   cat(sprintf("Overall mean mod:  %s\n",
-              if (is.na(x$overall_mean_mod_prob)) "NA (no sites)"
-              else sprintf("%.2f", x$overall_mean_mod_prob)))
+              .format_mod_means(x$overall_mean_mod_prob, na = "NA (no sites)")))
   if (!is.null(x$groups)) {
     cat(sprintf("\nGroup breakdown (%s):\n", x$group_tag))
     print(x$groups, row.names = FALSE, digits = 4)

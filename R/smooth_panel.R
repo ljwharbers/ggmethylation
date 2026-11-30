@@ -130,6 +130,15 @@
   c(intersect(mod_code, seen), setdiff(seen, mod_code))
 }
 
+# The codes present in any sample of a multi-sample object, in the samples'
+# declared `mod_code` order (then any stray codes): the strips of every read
+# panel and the line types of the shared smooth panel.
+.multi_sample_codes = function(samples) {
+  declared = unique(unlist(lapply(samples, function(s) s$mod_code)))
+  seen = unique(unlist(lapply(samples, function(s) as.character(s$sites$mod_code))))
+  .present_codes(declared, list(mod_code = seen))
+}
+
 # Smooth panel for a single sample: one line per group (or one overall line),
 # with a linetype per modification code when several codes are present.
 .single_smooth_panel = function(data, sites_agg, region_start, region_end,
@@ -163,8 +172,12 @@
       colour_guide = FALSE
     )
   } else if (multi_code) {
+    # One line per code, by line type as in every other smooth panel, in the
+    # fixed colour of the single ungrouped line.
     .build_smooth_panel(smoothed, region_start, region_end, y_label, opts$show_ci,
-                        colour = "mod_code", labels = list(colour = "Modification"))
+                        linetype = "mod_code",
+                        linetype_values = .linetype_values(codes, "modification codes"),
+                        linetype_name = "Modification")
   } else {
     .build_smooth_panel(smoothed, region_start, region_end, y_label, opts$show_ci)
   }
@@ -175,7 +188,7 @@
 # grouped, colour by group and linetype by sample (or sample x code).
 .multi_smooth_panel = function(samples, prepared, region_start, region_end,
                                opts) {
-  codes = unique(unlist(lapply(samples, function(s) .present_codes(s$mod_code, s$sites))))
+  codes = .multi_sample_codes(samples)
   multi_code = length(codes) > 1L
 
   smoothed = do.call(rbind, Map(function(s, prep, nm) {
@@ -260,6 +273,12 @@
   if (isTRUE(opts$show_cigar)) {
     delta_df = .break_delta_on_deletions(delta_df, data$cigar_features, data$reads,
                                          opts$min_indel_size)
+  }
+  # No grid point where both groups have a value (sites that do not overlap,
+  # or a group left with a single position): nothing to draw.
+  if (all(is.na(delta_df$delta))) {
+    message("Delta track has no position where both groups have data; skipping.")
+    return(NULL)
   }
   # Colour the delta area by whichever group is higher, using the same
   # resolved group colours as the read and smooth panels.

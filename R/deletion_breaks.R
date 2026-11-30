@@ -19,8 +19,11 @@
 
 # For each group, returns genomic intervals [del_start, del_end] where at least
 # `threshold` fraction of the group's reads *covering* the interval carry a
-# deletion. A read covers the interval when its span (reads$start/end) spans
-# the whole interval; carriers always count. Reads that do not reach the
+# deletion. A read covers the interval when its full alignment
+# (pmin(bam_pos, start) .. pmax(bam_end, end); the region-clipped start/end
+# alone when the object lacks bam_pos/bam_end) spans the whole interval, so a
+# deletion crossing the region edge is judged like any other; carriers always
+# count. Reads that do not reach the
 # deletion say nothing about it, so in a wide window with short reads they
 # must not dilute the fraction. No further minimum is applied: a lone carrier
 # that is the only read there has no sites inside the deletion, so the smooth
@@ -59,6 +62,15 @@
     grp_reads = reads[.match_plot_group(reads[[group_col]], grp), , drop = FALSE]
     if (nrow(grp_reads) == 0L) next
     has_span = all(c("start", "end") %in% names(grp_reads))
+    if (has_span) {
+      # `start`/`end` are clipped to the queried region, but a deletion is kept
+      # when it merely overlaps the region: whether a read spans it is decided
+      # on the full alignment (`bam_pos`/`bam_end`) when the object has it.
+      span_start = if (is.null(grp_reads$bam_pos)) grp_reads$start else
+        pmin(grp_reads$bam_pos, grp_reads$start)
+      span_end = if (is.null(grp_reads$bam_end)) grp_reads$end else
+        pmax(grp_reads$bam_end, grp_reads$end)
+    }
 
     sub = sub[order(sub$ref_start), , drop = FALSE]
 
@@ -93,8 +105,8 @@
       covering = if (has_span) {
         # Reads that span the whole deletion: only they could show sequence
         # across it, so only they count against the carriers.
-        grp_reads$read_name[grp_reads$start <= merged_starts[m] &
-                              grp_reads$end >= merged_ends[m]]
+        grp_reads$read_name[span_start <= merged_starts[m] &
+                              span_end >= merged_ends[m]]
       } else {
         grp_reads$read_name
       }

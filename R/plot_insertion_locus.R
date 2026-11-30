@@ -20,6 +20,14 @@
 #' beyond `W` (carriers with a longer insertion than the median) are not drawn;
 #' such carriers are marked with `>` at the right boundary.
 #'
+#' The same mapping holds for every read. A carrier whose own insertion is
+#' anchored at `a` != `A` (anchors of one locus can differ by up to
+#' `anchor_max - anchor_min`) still has its inserted bases drawn in the
+#' insertion block, and its reference bases keep their reference columns, so
+#' that a column is the same reference base in every read. For such a carrier
+#' the reference bases between `a` and `A` therefore appear on the other side
+#' of its insertion from where they lie in the read.
+#'
 #' Use [list_insertion_loci()] to find loci; pass one row of its output.
 #'
 #' @param data A `methylation_data` object produced by [read_methylation()].
@@ -27,7 +35,9 @@
 #'   for `data`, e.g. `loci[1, ]` or `loci[loci$locus_id == id, ]`. It carries
 #'   the locus' carrier and non-carrier reads and the clustering tolerances.
 #' @param flank Positive integer. Number of reference base pairs to show on
-#'   each side of the insertion (default 200).
+#'   each side of the insertion (default 200). A flank that reaches past the
+#'   region of `data` (which holds no calls outside it) is shortened to the
+#'   region, with a message.
 #' @param show_smoothed Logical. Whether to add a loess-smoothed modification
 #'   probability panel below the read panel (default `TRUE`). It has one line
 #'   per carrier status and region, and per modification code (as linetype)
@@ -141,54 +151,97 @@ plot_insertion_locus = function(data, locus,
   #   right flank  reference A .. A + flank - 1  ->  x = position + W
   # where A = anchor (first reference base after the insertion) and
   # W = mid_width. Region boundaries lie half-way between columns.
+  # `data` holds calls only inside its region, so the flanks stop there
+  # (reference bases lo .. hi); bars beyond it would look like reads without
+  # calls.
+  region_start = GenomicRanges::start(data$region)
+  region_end   = GenomicRanges::end(data$region)
+  # (min/max keep the insertion in view for a hand-built row whose anchor lies
+  # outside the region)
+  lo = min(max(anchor - flank, region_start), anchor)
+  hi = max(min(anchor + flank - 1L, region_end), anchor - 1L)
+  if (lo > anchor - flank || hi < anchor + flank - 1L) {
+    message(sprintf(paste0("The %d bp flanks were shortened to the region of `data`: ",
+                           "showing reference %s:%d-%d, as `data` holds no calls ",
+                           "outside it."),
+                    as.integer(flank), as.character(GenomicRanges::seqnames(data$region)),
+                    as.integer(lo), as.integer(hi)))
+  }
   sep1  = anchor - 0.5               # left flank | insertion
   sep2  = anchor + mid_width - 0.5   # insertion | right flank
-  x_lim = c(anchor - flank - 0.5, anchor + mid_width + flank - 0.5)
+  x_lim = c(lo - 0.5, hi + mid_width + 0.5)
 
-  # --- 3. Lanes: carriers on top, then a blank lane, then non-carriers ---
+  # --- 3. Read segments in stitched coordinates ---
   carrier_reads$carrier_status    = rep("carrier",     nrow(carrier_reads))
   noncarrier_reads$carrier_status = rep("non-carrier", nrow(noncarrier_reads))
-  carrier_reads$lane = pack_reads(carrier_reads)
-  n_carrier_lanes    = max(carrier_reads$lane)
-  separator_lane     = NULL
-  reads_packed       = carrier_reads
-  if (nrow(noncarrier_reads) > 0L) {
-    noncarrier_reads$lane = pack_reads(noncarrier_reads) + n_carrier_lanes + 1L
-    reads_packed          = rbind(carrier_reads, noncarrier_reads)
-    separator_lane        = n_carrier_lanes + 1L
-  }
-  n_lanes = max(reads_packed$lane)
-
-  # --- 4. Read polygons in stitched coordinates ---
+  reads_packed = rbind(carrier_reads, noncarrier_reads)
+  reads_packed$lane = rep(NA_integer_, nrow(reads_packed))
   segs_all = do.call(rbind, lapply(seq_len(nrow(reads_packed)), function(i) {
     .stitched_segments(reads_packed[i, , drop = FALSE], carrier_ins_len,
-                       anchor, mid_width, flank)
+                       anchor, mid_width, lo, hi)
   }))
   rownames(segs_all) = NULL
 
   half_height = 0.4
-  arrow_w     = 0.03 * (2 * flank + mid_width)
-  poly_data   = .make_read_polygons(segs_all, arrow_w, half_height)
+  arrow_w     = 0.03 * (hi - lo + 1 + mid_width)
+
+  # --- 4. Lanes: carriers on top, then a blank lane, then non-carriers ---
+  # Packed on the drawn (stitched) extent of each read, not its reference
+  # span: every carrier's extent includes the insertion block, and the gap
+  # leaves room for an arrowhead. A read with nothing drawn gets an empty
+  # extent at the left boundary. Extents (half-integer) and the gap are
+  # rounded outward to whole bases, as pack_reads() expects.
+  ext_lo = tapply(segs_all$start, segs_all$read_name, min)
+  ext_hi = tapply(segs_all$end, segs_all$read_name, max)
+  extent = function(rd) {
+    has = rd$read_name %in% names(ext_lo)
+    data.frame(read_name = rd$read_name,
+               start = floor(unname(ifelse(has, ext_lo[rd$read_name], sep1))),
+               end   = ceiling(unname(ifelse(has, ext_hi[rd$read_name], sep1))))
+  }
+  # Two arrowheads can face each other in one gap (a "+" read and the "-"
+  # read after it), as in .packing_gaps() for the main plot.
+  lane_gap = ceiling(max(10, 2 * arrow_w))
+  is_carrier = reads_packed$carrier_status == "carrier"
+  reads_packed$lane[is_carrier] = pack_reads(extent(reads_packed[is_carrier, ]),
+                                             gap = lane_gap)
+  n_carrier_lanes = max(reads_packed$lane[is_carrier])
+  separator_lane  = NULL
+  if (any(!is_carrier)) {
+    reads_packed$lane[!is_carrier] =
+      pack_reads(extent(reads_packed[!is_carrier, ]), gap = lane_gap) +
+      n_carrier_lanes + 1L
+    separator_lane = n_carrier_lanes + 1L
+  }
+  n_lanes = max(reads_packed$lane)
+  segs_all$lane = reads_packed$lane[match(segs_all$read_name, reads_packed$read_name)]
+
+  poly_data = .make_read_polygons(segs_all, arrow_w, half_height)
 
   # --- 5. Modification calls in stitched coordinates ---
   lane_map = reads_packed[, c("read_name", "lane", "carrier_status"), drop = FALSE]
   sites = data$sites
 
-  lf_sites = sites[sites$position >= (anchor - flank) & sites$position < anchor, ,
+  lf_sites = sites[sites$position >= lo & sites$position < anchor, ,
                    drop = FALSE]
   lf_sites = merge(lf_sites, lane_map, by = "read_name")
   lf_sites$stitch_x = lf_sites$position
   lf_sites$region   = rep("left", nrow(lf_sites))
 
-  rf_sites = sites[sites$position >= anchor & sites$position < (anchor + flank), ,
+  rf_sites = sites[sites$position >= anchor & sites$position <= hi, ,
                    drop = FALSE]
   rf_sites = merge(rf_sites, lane_map, by = "read_name")
   rf_sites$stitch_x = rf_sites$position + mid_width
   rf_sites$region   = rep("right", nrow(rf_sites))
 
   # The carriers' own inserted bases; those beyond the drawn width are clipped.
+  # Each carrier's calls come from its own insertion (its recorded anchor);
+  # a locus row without `carrier_anchors` (before 0.7.0) uses anchor +/- tol_pos.
+  carrier_anchors = if ("carrier_anchors" %in% names(locus)) {
+    locus$carrier_anchors[[1L]]
+  }
   ins_locus = .carrier_insertion_sites(data$insertion_sites, carrier_ins_len,
-                                       anchor, tol_pos)
+                                       carrier_anchors, anchor, tol_pos)
   ins_locus = ins_locus[ins_locus$ins_offset <= mid_width, , drop = FALSE]
   ins_locus = merge(ins_locus, lane_map, by = "read_name")
   ins_locus$stitch_x = anchor + ins_locus$ins_offset - 1L
@@ -200,7 +253,7 @@ plot_insertion_locus = function(data, locus,
   # --- 6. Shared x axis ---
   # Both panels get the same scale and xlim (with no expansion), so the
   # boundary lines line up when the panels are stacked.
-  axis_breaks = .stitched_axis(anchor, mid_width, flank)
+  axis_breaks = .stitched_axis(anchor, mid_width, lo, hi)
   x_axis = list(
     ggplot2::scale_x_continuous(breaks = axis_breaks$breaks,
                                 labels = axis_breaks$labels,
@@ -296,7 +349,7 @@ plot_insertion_locus = function(data, locus,
   rownames(smooth_df) = NULL
 
   multi_code = length(mod_codes) > 1L
-  y_label = if (is.null(call_threshold)) "Mean mod. prob." else "Fraction methylated"
+  y_label = .smooth_y_label(!is.null(call_threshold))
   p_smooth = ggplot2::ggplot(smooth_df, ggplot2::aes(
     x = .data$position, y = .data$mean_prob, colour = .data$carrier_status,
     group = interaction(.data$carrier_status, .data$region, .data$mod_code)
@@ -337,8 +390,9 @@ plot_insertion_locus = function(data, locus,
 # Sub-segments of one read in stitched coordinates (see plot_insertion_locus()
 # for the coordinate convention). Columns as expected by .make_read_polygons(),
 # plus `overflow` (TRUE on a carrier's insertion segment when its insertion is
-# longer than the drawn width).
-.stitched_segments = function(r, carrier_ins_len, anchor, mid_width, flank) {
+# longer than the drawn width). `lo`/`hi` are the first and last reference
+# base of the window.
+.stitched_segments = function(r, carrier_ins_len, anchor, mid_width, lo, hi) {
   r_start = min(r$bam_pos, r$start)
   r_end   = if (is.null(r$bam_end)) r$end else max(r$bam_end, r$end)
   is_carrier = r$carrier_status == "carrier"
@@ -350,9 +404,9 @@ plot_insertion_locus = function(data, locus,
     c(lo - 0.5 + shift, hi + 0.5 + shift)
   }
   segs = list(
-    ref_seg(max(r_start, anchor - flank), min(r_end, anchor - 1L), 0),
+    ref_seg(max(r_start, lo), min(r_end, anchor - 1L), 0),
     if (is_carrier) c(anchor - 0.5, anchor - 0.5 + min(ins_len, mid_width)),
-    ref_seg(max(r_start, anchor), min(r_end, anchor + flank - 1L), mid_width)
+    ref_seg(max(r_start, anchor), min(r_end, hi), mid_width)
   )
   overflow = c(FALSE, is_carrier && ins_len > mid_width, FALSE)
   keep = !vapply(segs, is.null, logical(1L))
@@ -369,8 +423,8 @@ plot_insertion_locus = function(data, locus,
     strand           = r$strand,
     carrier_status   = r$carrier_status,
     # Arrowheads only where the read itself ends inside the window.
-    is_first_segment = seq_len(n) == 1L & r_start >= (anchor - flank),
-    is_last_segment  = seq_len(n) == n & r_end <= (anchor + flank - 1L),
+    is_first_segment = seq_len(n) == 1L & r_start >= lo,
+    is_last_segment  = seq_len(n) == n & r_end <= hi,
     overflow         = overflow,
     stringsAsFactors = FALSE
   )
@@ -379,22 +433,40 @@ plot_insertion_locus = function(data, locus,
 # Breaks and labels for the stitched x axis: reference coordinates in each
 # flank and one "+1...+W bp" label in the middle of the insertion. Flank breaks
 # too close to the insertion label, or to the window edges (where the panel has
-# no expansion and the label would be cut off), are dropped.
-.stitched_axis = function(anchor, mid_width, flank) {
-  total    = 2 * flank + mid_width
+# no expansion and the label would be cut off), are dropped. `lo`/`hi` are the
+# first and last reference base of the window; a flank can be empty.
+.stitched_axis = function(anchor, mid_width, lo, hi) {
+  total    = (hi - lo + 1) + mid_width
   edge_gap = 0.03 * total
-  flank_breaks = function(lo, hi) {
-    b = scales::extended_breaks(n = 4L)(c(lo, hi))
-    b[b >= lo & b <= hi]
+  flank_breaks = function(from, to) {
+    if (from > to) return(numeric(0L))
+    b = scales::extended_breaks(n = 4L)(c(from, to))
+    b[b >= from & b <= to]
   }
-  left  = flank_breaks(anchor - flank, anchor - 1L)
-  right = flank_breaks(anchor, anchor + flank - 1L)
-  left  = left[left - (anchor - flank) >= edge_gap]
-  right = right[(anchor + flank - 1L) - right >= edge_gap]
+  left  = flank_breaks(lo, anchor - 1L)
+  right = flank_breaks(anchor, hi)
+  left  = left[left - lo >= edge_gap]
+  right = right[hi - right >= edge_gap]
   mid   = anchor + (mid_width - 1) / 2
   min_gap = 0.15 * total
   left  = left[abs(left - mid) >= min_gap]
   right = right[abs(right + mid_width - mid) >= min_gap]
+  # A flank shortened to the region gets breaks as dense as a long one; keep
+  # labels at least 6% of the window apart (from left to right). At the default
+  # flank this drops labels only for insertions longer than ~630 bp.
+  thin = function(b) {
+    keep = logical(length(b))
+    last = -Inf
+    for (i in seq_along(b)) {
+      if (b[i] - last >= 0.06 * total) {
+        keep[i] = TRUE
+        last = b[i]
+      }
+    }
+    b[keep]
+  }
+  left  = thin(left)
+  right = thin(right)
   list(
     breaks = c(left, mid, right + mid_width),
     labels = c(scales::comma(left),

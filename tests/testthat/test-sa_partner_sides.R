@@ -227,6 +227,14 @@ test_that("objects without sa_side get the old clip-based sides, silently", {
   # no SA columns at all: unchanged
   plain = reads[, c("read_name", "strand")]
   expect_identical(ggmethylation:::.with_sa_sides(plain), plain)
+  # Without sa_end no end columns are made up ...
+  expect_false(any(c("sa_end_left", "sa_end_right") %in% names(out)))
+  # ... with it, they are filled per flank like sa_pos.
+  reads$sa_pos = c(100L, 200L, 300L, NA)
+  reads$sa_end = c(199L, 299L, 399L, NA)
+  out = ggmethylation:::.with_sa_sides(reads)
+  expect_identical(out$sa_end_left, c(199L, 299L, 399L, NA))
+  expect_identical(out$sa_end_right, c(199L, NA, NA, NA))
 })
 
 # --- BND matching per flank ---------------------------------------------------
