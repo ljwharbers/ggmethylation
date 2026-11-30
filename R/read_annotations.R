@@ -140,7 +140,7 @@
     )
   }
 
-  key = normalizePath(gtf, mustWork = TRUE)
+  key = if (.is_url(gtf)) gtf else normalizePath(gtf, mustWork = TRUE)
 
   if (exists(key, envir = .annotation_cache, inherits = FALSE)) {
     message("Using cached TxDb for: ", key)
@@ -325,11 +325,13 @@ clear_annotation_cache = function() {
 #'   Exactly one of `genome`, `gtf`, or `txdb` must be provided.
 #' @param txdb A `TxDb` object (from the `GenomicFeatures` package), or `NULL`.
 #'   Exactly one of `genome`, `gtf`, or `txdb` must be provided.
-#' @param gtf Character. Path to a local GTF or GFF annotation file, or `NULL`.
-#'   Exactly one of `genome`, `gtf`, or `txdb` must be provided.
+#' @param gtf Character. Path to an existing local GTF or GFF annotation file,
+#'   or its URL, or `NULL`. Exactly one of `genome`, `gtf`, or `txdb` must be
+#'   provided.
 #' @param region Character. Genomic region string in the format
 #'   `"chr:start-end"` (e.g., `"chr1:1000000-2000000"`). The same format
-#'   accepted by [read_methylation()].
+#'   accepted by [read_methylation()]. It is checked before any annotation
+#'   is downloaded or imported.
 #'   If the region's chromosome is not among the annotation's sequences
 #'   (e.g. `"chr1"` vs `"1"`), a warning is issued and an empty
 #'   `gene_annotations` object is returned.
@@ -411,6 +413,27 @@ read_annotations = function(genome = NULL, txdb = NULL, gtf = NULL, region,
   if (n_sources == 0L) {
     stop("One of `genome`, `txdb`, or `gtf` must be provided.", call. = FALSE)
   }
+  if (has_genome) {
+    .check_string(genome, "genome")
+    if (!genome %in% names(.genome_gtf_urls)) {
+      stop(sprintf("`genome` must be one of %s, not \"%s\".",
+                   paste0("\"", names(.genome_gtf_urls), "\"", collapse = ", "),
+                   genome), call. = FALSE)
+    }
+  }
+  if (has_gtf) {
+    .check_string(gtf, "gtf")
+    if (!.is_url(gtf) && !file.exists(gtf)) {
+      stop("`gtf` file not found: '", gtf, "'.", call. = FALSE)
+    }
+  }
+  if (has_txdb && !inherits(txdb, "TxDb")) {
+    stop("`txdb` must be a TxDb object (from GenomicFeatures or a TxDb package).",
+         call. = FALSE)
+  }
+
+  # Parse the region before any download or import, so a typo fails fast
+  region_gr = region_to_granges(region)
 
   # Resolve genome shorthand to a local (cached) GTF path
   if (has_genome) {
@@ -435,8 +458,7 @@ read_annotations = function(genome = NULL, txdb = NULL, gtf = NULL, region,
     gtf_granges = result$granges
   }
 
-  # --- 4. Parse region and check its chromosome against the annotation ---
-  region_gr = region_to_granges(region)
+  # --- 4. Check the region's chromosome against the annotation ---
   chrom     = as.character(GenomicRanges::seqnames(region_gr))
   txdb_seqs = as.character(GenomicRanges::seqnames(GenomicRanges::seqinfo(txdb)))
   if (!chrom %in% txdb_seqs) {

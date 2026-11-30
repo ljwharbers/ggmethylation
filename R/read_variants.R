@@ -206,12 +206,14 @@ read_variants = function(vcf, region, bnd_match_tol = 50L) {
   .new_variant_data(variants_df, region_gr, bnd_match_tol)
 }
 
+# Is `path` a remote URL (read by the importer itself) rather than a local file?
+.is_url = function(path) grepl("^(https?|ftp|s3|gs)://", path)
+
 # `vcf` must be a single non-empty string naming an existing local file, or a
 # remote URL that tabix reads itself (not checked here, to stay offline).
 .check_vcf_path = function(vcf) {
   .check_string(vcf, "vcf")
-  is_url = grepl("^(https?|ftp|s3|gs)://", vcf)
-  if (!is_url && !file.exists(vcf)) {
+  if (!.is_url(vcf) && !file.exists(vcf)) {
     stop("`vcf` file not found: '", vcf, "'.", call. = FALSE)
   }
   invisible(vcf)
