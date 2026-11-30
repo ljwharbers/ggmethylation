@@ -4,7 +4,8 @@
 
 # A single non-missing number with `min <= x <= max`. Infinite values are
 # rejected unless `allow_inf`. With `whole`, the value must be a whole number
-# and is returned as an integer (an infinite value is returned unchanged).
+# and is returned as an integer (an infinite value, or one beyond the integer
+# range, is returned unchanged).
 .check_number = function(x, name, min = -Inf, max = Inf, whole = FALSE,
                          allow_inf = FALSE) {
   ok = is.numeric(x) && length(x) == 1L && !is.na(x) &&
@@ -23,7 +24,9 @@
     stop(sprintf("`%s` must be a single %s%s.", name,
                  if (whole) "whole number" else "number", bounds), call. = FALSE)
   }
-  if (whole && is.finite(x)) as.integer(x) else x
+  # A whole number beyond the integer range stays a double: as.integer() would
+  # turn it into NA (e.g. max_reads = 1e10, meaning "no cap").
+  if (whole && is.finite(x) && abs(x) <= .Machine$integer.max) as.integer(x) else x
 }
 
 # A single TRUE or FALSE.
