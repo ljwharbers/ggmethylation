@@ -9,7 +9,9 @@ match_sa_to_vcf_bnd(reads, bnd_df, tol = 50L)
 \arguments{
 \item{reads}{Data.frame — the \verb{$reads} element of a \code{methylation_data}
 object. Relevant columns: \code{read_name} (chr), \code{sa_chrom} (chr, \code{NA} for
-non-SA reads), \code{sa_pos} (int, \code{NA} for non-SA reads).}
+non-SA reads), \code{sa_pos} (int, \code{NA} for non-SA reads), and optionally the
+per-flank \code{sa_chrom_left}, \code{sa_pos_left}, \code{sa_chrom_right},
+\code{sa_pos_right}.}
 
 \item{bnd_df}{Data.frame — BND rows from \code{variant_data$variants}, with
 columns \code{position} (int), \code{mate_chrom} (chr), \code{mate_pos} (int). May be
@@ -19,12 +21,16 @@ columns \code{position} (int), \code{mate_chrom} (chr), \code{mate_pos} (int). M
 position is considered matching when \code{abs(bnd_df$mate_pos - sa_pos) <= tol}.}
 }
 \value{
-\code{reads} with one new logical column \code{vcf_validated}:
+\code{reads} with a new logical column \code{vcf_validated}:
 \itemize{
 \item \code{TRUE}  if \code{sa_chrom == bnd_df$mate_chrom} AND
-\code{abs(bnd_df$mate_pos - sa_pos) <= tol} for ANY BND row.
+\code{abs(bnd_df$mate_pos - sa_pos) <= tol} for ANY BND row, or
+if either flank's partner matches (see below).
 \item \code{FALSE} otherwise (including reads with no SA tag, i.e., \code{is.na(sa_chrom)}).
 }
+
+With the per-flank columns present, also \code{vcf_validated_left} and
+\code{vcf_validated_right}: the same test on that flank's partner.
 }
 \description{
 For each read carrying an SA (supplementary alignment) tag, checks whether
@@ -37,5 +43,10 @@ conditions must be satisfied simultaneously.
 \details{
 Only the mate side is checked: the read's local clip position is not
 required to lie near the BND's local \code{position}.
+
+When \code{reads} also has the per-flank partner columns of
+\code{\link[=read_methylation]{read_methylation()}} (\code{sa_chrom_left} / \code{sa_pos_left} and \code{sa_chrom_right}
+/ \code{sa_pos_right}), each flank's partner is matched on its own, so the
+marker on that flank can be validated by its own partner.
 }
 \keyword{internal}

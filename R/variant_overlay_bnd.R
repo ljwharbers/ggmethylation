@@ -12,55 +12,61 @@
 #' Only the mate side is checked: the read's local clip position is not
 #' required to lie near the BND's local `position`.
 #'
+#' When `reads` also has the per-flank partner columns of
+#' [read_methylation()] (`sa_chrom_left` / `sa_pos_left` and `sa_chrom_right`
+#' / `sa_pos_right`), each flank's partner is matched on its own, so the
+#' marker on that flank can be validated by its own partner.
+#'
 #' @param reads Data.frame — the `$reads` element of a `methylation_data`
 #'   object. Relevant columns: `read_name` (chr), `sa_chrom` (chr, `NA` for
-#'   non-SA reads), `sa_pos` (int, `NA` for non-SA reads).
+#'   non-SA reads), `sa_pos` (int, `NA` for non-SA reads), and optionally the
+#'   per-flank `sa_chrom_left`, `sa_pos_left`, `sa_chrom_right`,
+#'   `sa_pos_right`.
 #' @param bnd_df Data.frame — BND rows from `variant_data$variants`, with
 #'   columns `position` (int), `mate_chrom` (chr), `mate_pos` (int). May be
 #'   `NULL` or zero-row. Rows with an `NA` mate never match.
 #' @param tol Integer, default `50L` — position tolerance in bp. A read's SA
 #'   position is considered matching when `abs(bnd_df$mate_pos - sa_pos) <= tol`.
 #'
-#' @return `reads` with one new logical column `vcf_validated`:
+#' @return `reads` with a new logical column `vcf_validated`:
 #'   - `TRUE`  if `sa_chrom == bnd_df$mate_chrom` AND
-#'             `abs(bnd_df$mate_pos - sa_pos) <= tol` for ANY BND row.
+#'             `abs(bnd_df$mate_pos - sa_pos) <= tol` for ANY BND row, or
+#'             if either flank's partner matches (see below).
 #'   - `FALSE` otherwise (including reads with no SA tag, i.e., `is.na(sa_chrom)`).
+#'
+#'   With the per-flank columns present, also `vcf_validated_left` and
+#'   `vcf_validated_right`: the same test on that flank's partner.
 #'
 #' @keywords internal
 match_sa_to_vcf_bnd = function(reads, bnd_df, tol = 50L) {
-  # Default: all reads are not validated
-  reads$vcf_validated = FALSE
-
-  # Early exit when there are no BND records to match against
-  if (is.null(bnd_df) || nrow(bnd_df) == 0L) {
-    return(reads)
+  reads$vcf_validated = if (all(c("sa_chrom", "sa_pos") %in% names(reads))) {
+    .sa_matches_bnd(reads[["sa_chrom"]], reads[["sa_pos"]], bnd_df, tol)
+  } else {
+    rep(FALSE, nrow(reads))
   }
-
-  # Only consider reads that have an SA tag (non-NA sa_chrom and sa_pos)
-  has_sa = !is.na(reads$sa_chrom) & !is.na(reads$sa_pos)
-
-  if (!any(has_sa)) {
-    return(reads)
+  flank_cols = c("sa_chrom_left", "sa_pos_left", "sa_chrom_right", "sa_pos_right")
+  if (all(flank_cols %in% names(reads))) {
+    reads$vcf_validated_left  = .sa_matches_bnd(reads$sa_chrom_left,
+                                                reads$sa_pos_left, bnd_df, tol)
+    reads$vcf_validated_right = .sa_matches_bnd(reads$sa_chrom_right,
+                                                reads$sa_pos_right, bnd_df, tol)
+    reads$vcf_validated = reads$vcf_validated | reads$vcf_validated_left |
+      reads$vcf_validated_right
   }
-
-  # For each SA-carrying read, check whether ANY BND row satisfies both
-  # the chromosome and position conditions simultaneously.
-  sa_indices = which(has_sa)
-
-  for (i in sa_indices) {
-    r_chrom = reads$sa_chrom[i]
-    r_pos   = reads$sa_pos[i]
-
-    # sa_pos lies on sa_chrom, i.e. on the BND's mate side
-    chrom_match = bnd_df$mate_chrom == r_chrom
-    pos_match   = abs(bnd_df$mate_pos - r_pos) <= tol
-
-    if (any(chrom_match & pos_match, na.rm = TRUE)) {
-      reads$vcf_validated[i] = TRUE
-    }
-  }
-
   reads
+}
+
+# TRUE where the partner (`chrom`, `pos`) lies within `tol` of the mate of any
+# BND row; an NA partner or mate never matches. The SA position lies on the
+# SA chromosome, i.e. on the BND's mate side.
+.sa_matches_bnd = function(chrom, pos, bnd_df, tol) {
+  out = rep(FALSE, length(chrom))
+  if (is.null(bnd_df) || nrow(bnd_df) == 0L) return(out)
+  for (i in which(!is.na(chrom) & !is.na(pos))) {
+    out[i] = any(bnd_df$mate_chrom == chrom[i] &
+                   abs(bnd_df$mate_pos - pos[i]) <= tol, na.rm = TRUE)
+  }
+  out
 }
 
 

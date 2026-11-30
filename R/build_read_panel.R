@@ -130,24 +130,31 @@
 
 # Build colored indicator polygons at breakpoint ends of supplementary reads.
 #
-# For each read with a non-NA sa_chrom, a small indicator is placed at the
-# clipped end: a triangle (matching the arrowhead) when the clip side
-# coincides with the arrowhead direction, or a small rectangle tab otherwise.
-# Both are drawn outward from the read end, never over the bar itself.
+# One marker per flank in `sa_side` (the flank where a supplementary partner
+# joins the read; .with_sa_sides() back-fills it from `clip_side` for objects
+# without it), filled by that flank's partner (`sa_chrom_left` /
+# `sa_chrom_right`, returned as `sa_chrom`) and validated by that flank's
+# `vcf_validated_left` / `vcf_validated_right` when present, else by the
+# read's `vcf_validated`. A marker is a triangle (matching the arrowhead) on
+# the arrowhead end, or a small rectangle tab on the other end. Both are drawn
+# outward from the read end, never over the bar itself.
 #
 # `reads` may be the deletion-split segments (see .split_reads_on_deletions()):
 # the left marker then goes only on a read's first segment and the right
 # marker only on its last, so an internal deletion edge never gets one.
 #
-# @param reads data.frame with SA-annotated reads (sa_chrom, clip_side columns,
-#   optionally is_first_segment / is_last_segment).
+# @param reads data.frame of reads (sa_side or sa_chrom / clip_side columns,
+#   optionally is_first_segment / is_last_segment and vcf_validated*).
 # @param arrow_w Numeric.
 # @param half_height Numeric.
-# @return data.frame with x, y, polygon_id, sa_chrom, lane columns,
-#   or a 0-row data.frame if no SA reads.
+# @return data.frame with x, y, polygon_id, sa_chrom, lane, vcf_validated
+#   columns, or a 0-row data.frame if no read has a marker.
 .make_sa_overlay_polygons = function(reads, arrow_w, half_height) {
-  sa_reads = reads[!is.na(reads$sa_chrom), , drop = FALSE]
-  if (nrow(sa_reads) == 0L) {
+  reads = .with_sa_sides(reads)
+  sa_reads = if ("sa_side" %in% names(reads)) {
+    reads[!is.na(reads$sa_side), , drop = FALSE]
+  }
+  if (is.null(sa_reads) || nrow(sa_reads) == 0L) {
     return(data.frame(
       x = numeric(0), y = numeric(0), polygon_id = character(0),
       sa_chrom = character(0), lane = numeric(0),
@@ -166,20 +173,11 @@
     ln = r$lane
     hh = half_height
     st = r$strand
-    cs = r$clip_side
 
     read_len = e - s
     aw = min(arrow_w, read_len)
 
-    # Determine which sides to overlay
-    sides = character(0)
-    if (is.na(cs)) {
-      if (st == "+") sides = "right" else sides = "left"
-    } else if (cs == "both") {
-      sides = c("left", "right")
-    } else {
-      sides = cs
-    }
+    sides = if (r$sa_side == "both") c("left", "right") else r$sa_side
     if ("is_first_segment" %in% names(r) && !isTRUE(r$is_first_segment)) {
       sides = setdiff(sides, "left")
     }
@@ -214,13 +212,21 @@
         }
       }
 
+      flank_flag = paste0("vcf_validated_", side)
+      validated = if (flank_flag %in% names(r)) {
+        isTRUE(r[[flank_flag]])
+      } else {
+        "vcf_validated" %in% names(r) && isTRUE(r$vcf_validated)
+      }
+      partner = r[[paste0("sa_chrom_", side)]]
+      if (is.na(partner) && "sa_chrom" %in% names(r)) partner = r$sa_chrom
       poly_list[[pid_counter]] = data.frame(
         x             = xs,
         y             = ys,
         polygon_id    = pid,
-        sa_chrom      = r$sa_chrom,
+        sa_chrom      = partner,
         lane          = ln,
-        vcf_validated = if ("vcf_validated" %in% names(r)) isTRUE(r$vcf_validated) else FALSE,
+        vcf_validated = validated,
         stringsAsFactors = FALSE
       )
     }
@@ -304,11 +310,13 @@ build_read_panel = function(data,
                              call_threshold     = NULL,
                              call_ambiguous     = NULL,
                              legend_levels      = NULL) {
+  # Marker flanks (back-filled from `clip_side` for objects without them).
+  data$reads = .with_sa_sides(data$reads)
   if (is.null(legend_levels)) {
     legend_levels = list(
       group    = .group_levels(data$reads$group),
       group_na = any(is.na(data$reads$group)),
-      sa       = .group_levels(data$reads$sa_chrom)
+      sa       = .sa_marker_levels(data$reads)
     )
   }
   cigar_features = if (isTRUE(show_cigar)) data$cigar_features
@@ -330,13 +338,16 @@ build_read_panel = function(data,
   reads_plot$is_first_segment = seg_start == stats::ave(seg_start, reads_plot$read_name, FUN = min)
   reads_plot$is_last_segment  = seg_start == stats::ave(seg_start, reads_plot$read_name, FUN = max)
 
-  # Merge vcf_validated flag from variant_overlay$sa_reads into reads_plot
-  # Only needed when supplementary overlays will actually be drawn.
+  # Merge the vcf_validated flags (overall and per flank) from
+  # variant_overlay$sa_reads into reads_plot. Only needed when supplementary
+  # overlays will actually be drawn.
   if (isTRUE(show_supplementary) &&
       !is.null(variant_overlay) && !is.null(variant_overlay$sa_reads)) {
-    validated_flag = variant_overlay$sa_reads[, c("read_name", "vcf_validated"), drop = FALSE]
+    flag_cols = intersect(c("vcf_validated", "vcf_validated_left", "vcf_validated_right"),
+                          names(variant_overlay$sa_reads))
+    validated_flag = variant_overlay$sa_reads[, c("read_name", flag_cols), drop = FALSE]
     reads_plot = merge(reads_plot, validated_flag, by = "read_name", all.x = TRUE)
-    reads_plot$vcf_validated[is.na(reads_plot$vcf_validated)] = FALSE
+    for (col in flag_cols) reads_plot[[col]] = reads_plot[[col]] %in% TRUE
   }
 
   # Merge lane info and segment extents into sites.  Using reads_plot (the
@@ -542,8 +553,6 @@ build_read_panel = function(data,
                              variant_overlay,
                              needs_new_scale = TRUE,
                              sa_levels = NULL) {
-  if (!("sa_chrom" %in% names(reads_plot))) return(p)
-
   sa_polys = .make_sa_overlay_polygons(reads_plot, arrow_w, half_height)
   if (nrow(sa_polys) == 0L) return(p)
   sa_levels = .group_levels(c(sa_levels, sa_polys$sa_chrom))

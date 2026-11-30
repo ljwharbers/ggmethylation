@@ -180,7 +180,8 @@ ref_to_seq = function(cigar, ref_start, target_ref_pos) {
 #'
 #' Splits a semicolon-delimited SA tag string into a data.frame, one row per
 #' supplementary alignment entry.  The SA tag format is:
-#' `"rname,pos,strand,CIGAR,mapQ,NM;"` (trailing semicolon).
+#' `"rname,pos,strand,CIGAR,mapQ,NM;"` (trailing semicolon). Entries with
+#' fewer than six fields or a non-numeric position are skipped.
 #'
 #' @param sa_string Character. The SA tag value (e.g.
 #'   `"chr5,45000,+,50M,60,0;"`), or `NULL`/`NA`.
@@ -210,7 +211,7 @@ parse_sa_tag = function(sa_string) {
 
   rows = lapply(entries, function(e) {
     fields = strsplit(e, ",", fixed = TRUE)[[1L]]
-    if (length(fields) < 6L) return(NULL)
+    if (length(fields) < 6L || !grepl("^[0-9]+$", fields[2L])) return(NULL)
     data.frame(
       rname  = fields[1L],
       pos    = as.integer(fields[2L]),
@@ -346,6 +347,177 @@ detect_clip_side = function(cigar) {
     else if (right)     "right"
     else                NA_character_
   }, character(1L), USE.NAMES = FALSE)
+}
+
+# --- Supplementary-alignment partners ----------------------------------------
+#
+# A chimeric read is split over several alignments: the record being read and
+# the entries of its SA tag. Each partner joins this alignment at one end of
+# its aligned part of the read, and that end lies on one reference flank.
+# `clip_side` cannot tell which: adapter and quality trimming soft-clip both
+# ends of most long reads, so it is "both" even for a read with one partner.
+
+# Where an alignment sits on the read as sequenced: 0-based first (`start`)
+# and last (`end`) aligned query base and the read length (`qlen`). Hard clips
+# count, so a primary's soft-clipped CIGAR and its supplementary's hard-clipped
+# one describe the same read. A reverse-strand record is stored
+# reverse-complemented, so its trailing clip is the read-5' offset. NULL for a
+# missing or malformed CIGAR, or one without aligned query bases.
+.query_extent = function(cigar, strand) {
+  if (length(cigar) != 1L || is.na(cigar) ||
+      !grepl("^([0-9]+[MIDNSHP=X])+$", cigar)) {
+    return(NULL)
+  }
+  parsed = split_cigar(cigar)
+  ops  = parsed$ops
+  lens = parsed$lens
+  clip = ops %in% c("S", "H")
+  # Leading and trailing clips (an H may sit outside an S on the same end).
+  n_lead  = match(FALSE, clip, nomatch = length(ops) + 1L) - 1L
+  n_trail = match(FALSE, rev(clip), nomatch = length(ops) + 1L) - 1L
+  lead  = sum(lens[seq_len(n_lead)])
+  trail = sum(rev(lens)[seq_len(n_trail)])
+  qlen  = sum(lens[ops %in% c("M", "I", "S", "=", "X", "H")])
+  aln   = qlen - lead - trail
+  if (aln <= 0L) return(NULL)
+
+  start = if (identical(strand, "-")) trail else lead
+  list(start = start, end = start + aln - 1L, qlen = qlen)
+}
+
+# The reference flank ("left" / "right") of this alignment where each SA entry
+# joins it. Returns one row per parseable SA entry: `rname`, `pos`, `side` (NA
+# when it cannot be told) and `gap`, the distance in read space between this
+# alignment's end and the partner (Inf when unknown); per flank the entry with
+# the smallest gap is the one adjacent to the junction.
+#
+# A partner can only join at a clipped end. With exactly one clipped end that
+# end is the side of every entry. With both ends clipped the entry is placed
+# on the read-as-sequenced axis (.query_extent()): downstream of this
+# alignment in read space means at its read-3' end, which is the reference
+# right flank on the plus strand and the left flank on the minus strand. An
+# entry that is neither clearly downstream nor upstream (it contains, or is
+# contained in, this alignment), or has an unparseable CIGAR, gets NA. An
+# alignment without clipped ends gets NA for every entry.
+.sa_partner_sides = function(cigar, strand, sa_string) {
+  entries = parse_sa_tag(sa_string)
+  n = nrow(entries)
+  out = data.frame(
+    rname = entries$rname,
+    pos   = entries$pos,
+    side  = rep(NA_character_, n),
+    gap   = rep(Inf, n),
+    stringsAsFactors = FALSE
+  )
+  clipped = detect_clip_side(cigar)
+  if (n == 0L || is.na(clipped)) return(out)
+
+  three_prime = if (identical(strand, "-")) "left" else "right"
+  five_prime  = if (three_prime == "right") "left" else "right"
+  this = .query_extent(cigar, strand)
+  if (!is.null(this)) {
+    for (i in seq_len(n)) {
+      ext = .query_extent(entries$cigar[i], entries$strand[i])
+      if (is.null(ext)) next
+      if (ext$start > this$start && ext$end > this$end) {
+        out$side[i] = three_prime
+        out$gap[i]  = ext$start - this$end
+      } else if (ext$start < this$start && ext$end < this$end) {
+        out$side[i] = five_prime
+        out$gap[i]  = this$start - ext$end
+      }
+    }
+  }
+
+  if (clipped != "both") {
+    # SA CIGARs are sometimes abbreviated (no clips), which puts them on a
+    # different axis; the one clipped end decides. A read-space distance is
+    # kept only where it agrees.
+    out$gap[!(out$side %in% clipped)] = Inf
+    out$side = rep(clipped, n)
+  }
+  out
+}
+
+# The supplementary-alignment columns of `$reads`, one row per alignment:
+# `sa_chrom` / `sa_pos` (the first SA entry, whatever its side), `sa_side`
+# ("left", "right", "both" or NA: the flanks where a partner joins) and the
+# partner on each flank, `sa_chrom_left` / `sa_pos_left` and `sa_chrom_right` /
+# `sa_pos_right` (the entry nearest in read space, else the first one on that
+# flank). `sa_tags` is the SA tag per alignment (NA when absent), or NULL.
+.sa_columns = function(cigar, strand, sa_tags) {
+  n = length(cigar)
+  out = data.frame(
+    sa_chrom       = rep(NA_character_, n),
+    sa_pos         = rep(NA_integer_, n),
+    sa_side        = rep(NA_character_, n),
+    sa_chrom_left  = rep(NA_character_, n),
+    sa_pos_left    = rep(NA_integer_, n),
+    sa_chrom_right = rep(NA_character_, n),
+    sa_pos_right   = rep(NA_integer_, n),
+    stringsAsFactors = FALSE
+  )
+  if (is.null(sa_tags) || n == 0L) return(out)
+
+  for (i in which(!is.na(sa_tags))) {
+    sided = .sa_partner_sides(cigar[i], strand[i], sa_tags[[i]])
+    if (nrow(sided) == 0L) next
+    out$sa_chrom[i] = sided$rname[1L]
+    out$sa_pos[i]   = sided$pos[1L]
+    for (side in c("left", "right")) {
+      rows = which(sided$side %in% side)
+      if (length(rows) == 0L) next
+      b = rows[which.min(sided$gap[rows])]  # ties (all Inf): the first
+      out[[paste0("sa_chrom_", side)]][i] = sided$rname[b]
+      out[[paste0("sa_pos_", side)]][i]   = sided$pos[b]
+    }
+  }
+
+  has_left  = !is.na(out$sa_chrom_left)
+  has_right = !is.na(out$sa_chrom_right)
+  out$sa_side[has_left]  = "left"
+  out$sa_side[has_right] = "right"
+  out$sa_side[has_left & has_right] = "both"
+  out
+}
+
+# `reads` with the marker columns `sa_side` and `sa_chrom_left` /
+# `sa_pos_left` / `sa_chrom_right` / `sa_pos_right` present. Objects from
+# read_methylation() already have them; for hand-built objects and ones saved
+# by ggmethylation < 0.6.0 they are back-filled silently with the old sides:
+# the clipped end(s) (`clip_side`), or the arrowhead end when `clip_side` is NA
+# or absent, each with partner `sa_chrom` / `sa_pos`. Idempotent; `reads`
+# without `sa_chrom` or `sa_side` is returned unchanged (no markers).
+.with_sa_sides = function(reads) {
+  if (!("sa_side" %in% names(reads))) {
+    if (!("sa_chrom" %in% names(reads))) return(reads)
+    n = nrow(reads)
+    clip = if ("clip_side" %in% names(reads)) reads$clip_side else rep(NA_character_, n)
+    minus = if ("strand" %in% names(reads)) reads$strand %in% "-" else rep(FALSE, n)
+    arrow = ifelse(minus, "left", "right")
+    reads$sa_side = ifelse(is.na(reads$sa_chrom), NA_character_,
+                           ifelse(is.na(clip), arrow, clip))
+  }
+  chrom = if ("sa_chrom" %in% names(reads)) reads$sa_chrom else rep(NA_character_, nrow(reads))
+  pos   = if ("sa_pos" %in% names(reads)) reads$sa_pos else rep(NA_integer_, nrow(reads))
+  for (side in c("left", "right")) {
+    on_side = reads$sa_side %in% c(side, "both")
+    chrom_col = paste0("sa_chrom_", side)
+    pos_col   = paste0("sa_pos_", side)
+    if (!(chrom_col %in% names(reads))) {
+      reads[[chrom_col]] = ifelse(on_side, chrom, NA_character_)
+    }
+    if (!(pos_col %in% names(reads))) {
+      reads[[pos_col]] = ifelse(on_side, as.integer(pos), NA_integer_)
+    }
+  }
+  reads
+}
+
+# The SA partner chromosomes that get a marker (legend levels).
+.sa_marker_levels = function(reads) {
+  reads = .with_sa_sides(reads)
+  .group_levels(c(reads$sa_chrom_left, reads$sa_chrom_right))
 }
 
 #' Convert a region string to a GRanges object
