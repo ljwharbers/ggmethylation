@@ -91,3 +91,13 @@ test_that("print.variant_data accounts for every record", {
   expect_true("  deletion: 1" %in% out)
   expect_true("  other: 1" %in% out)
 })
+
+test_that("a written-out duplication with END = POS takes its span from SVLEN", {
+  res = classify_variant_row(strrep("A", 300), "A", 100L, "DUP", end = 100L,
+                             svlen = 299)
+  expect_equal(res$type, "DUP")
+  expect_equal(res$end, 399L)
+  # The same record without END
+  res = classify_variant_row(strrep("A", 300), "A", 100L, "DUP", svlen = 299)
+  expect_equal(res$end, 399L)
+})

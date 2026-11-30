@@ -28,8 +28,9 @@ build_sv_layer = function(reads, sv_df, region_start, region_end) {
   # --- Pair reads with SVs: one segment per overlapping (SV, read) ---
   # SV-major order; each SV is clipped to the plot window, then to the read.
   # As in the VCF, `position` (POS) is the padding base before the event and
-  # `end` its last base, so the event spans position + 1 .. end.
-  sv_start = sv_df$position + 1L
+  # `end` its last base, so the event spans position + 1 .. end. A record
+  # without END or SVLEN has end = position and keeps a 1 bp mark there.
+  sv_start = pmin(sv_df$position + 1L, sv_df$end)
   r_start = reads$start
   r_end   = reads$end
   pairs = lapply(seq_len(nrow(sv_df)), function(v) {

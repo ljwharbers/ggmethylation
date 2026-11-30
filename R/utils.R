@@ -194,7 +194,8 @@ parse_sa_tag = function(sa_string) {
 #'   \describe{
 #'     \item{type}{Character. CIGAR operation: `"M"`, `"I"`, `"D"`, `"S"`,
 #'       `"H"`, `"N"`, `"="`, or `"X"`.}
-#'     \item{ref_start}{Integer. Reference start position (`NA` for I/S/H).}
+#'     \item{ref_start}{Integer. Reference start position (the reference base an
+#'     insertion precedes for I; `NA` for S/H).}
 #'     \item{ref_end}{Integer. Reference end position (`NA` for I/S/H).}
 #'     \item{query_start}{Integer. Query start position (`NA` for D/N/H).}
 #'     \item{query_end}{Integer. Query end position (`NA` for D/N/H).}

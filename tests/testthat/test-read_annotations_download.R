@@ -63,3 +63,16 @@ test_that("a download that reports a non-zero status is not cached", {
   expect_false(file.exists(dest))
   expect_false(file.exists(paste0(dest, ".part")))
 })
+
+test_that("an unreadable genome cache file is removed with a clear error", {
+  skip_if_not_installed("GenomicFeatures")
+  bad = tempfile(fileext = ".gtf.gz")
+  writeLines("not a gtf", bad)
+  local_mocked_bindings(
+    .fetch_genome_gtf = function(genome) bad,
+    .get_or_build_txdb = function(gtf) stop("truncated file")
+  )
+  expect_error(read_annotations(genome = "hg38", region = "chr1:1-100"),
+               "could not be read and was removed")
+  expect_false(file.exists(bad))
+})

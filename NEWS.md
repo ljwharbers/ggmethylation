@@ -110,7 +110,10 @@ Several figures and tables that looked plausible were wrong; those are under
   documented symbol lookup could never succeed and is removed from the code
   and the documentation.
 - An interrupted or timed-out genome GTF download is no longer reused as
-  the cache: it is written to a `.part` file, with a longer timeout.
+  the cache: it is written to a `.part` file, with a longer timeout. A cache
+  file that cannot be imported (left by an older version) is removed with an
+  error asking to run the call again.
+- A written-out duplication with `END = POS` takes its span from `SVLEN`.
 
 ## Performance
 

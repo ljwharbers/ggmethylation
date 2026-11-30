@@ -218,3 +218,11 @@ test_that("an SV bar starts after the padding base POS and ends at END", {
   reads = make_reads(start = 100L, end = 199L)
   expect_null(ggmethylation:::build_sv_layer(reads, make_sv(199L, 300L, "DEL"), 100L, 500L))
 })
+
+test_that("a symbolic SV without END or SVLEN keeps a 1 bp mark at POS", {
+  reads = data.frame(read_name = "r1", start = 1000L, end = 7000L, lane = 1L,
+                     stringsAsFactors = FALSE)
+  sv = data.frame(position = 3899L, end = 3899L, type = "DEL",
+                  stringsAsFactors = FALSE)
+  expect_false(is.null(build_sv_layer(reads, sv, 1000L, 7000L)))
+})

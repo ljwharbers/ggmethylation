@@ -310,14 +310,18 @@ classify_variant_row = function(alt, ref, pos, svtype = NA_character_,
   if (length(end) == 1L && !is.na(end)) {
     end_i = as.integer(end)
   }
-  if (is.na(end_i)) {
-    # SVLEN may be list-like (base list or S4 List) — take its first record
-    sl = svlen
-    if (!is.atomic(sl)) sl = if (length(sl) > 0L) as.list(sl)[[1L]] else NA_real_
-    if (length(sl) >= 1L && !is.na(sl[1L])) {
-      end_i = as.integer(pos + abs(sl[1L]))
-    }
+  # SVLEN may be list-like (base list or S4 List): take its first record
+  sl = svlen
+  if (!is.atomic(sl)) sl = if (length(sl) > 0L) as.list(sl)[[1L]] else NA_real_
+  svlen_end = if (length(sl) >= 1L && !is.na(sl[1L])) {
+    as.integer(pos + abs(sl[1L]))
+  } else {
+    NA_integer_
   }
+  if (is.na(end_i)) end_i = svlen_end
+  # A written-out duplication has END = POS (nothing of the reference is
+  # replaced) and its size in SVLEN: the longer of the two is the span.
+  resolved_end = if (is.na(end_i)) NA_integer_ else max(end_i, svlen_end, na.rm = TRUE)
 
   # --- Symbolic SVs: <DEL>, <DUP>, <INV>, also with a subtype (<DUP:TANDEM>) ---
   if (!is.na(alt) && grepl("^<(DEL|DUP|INV)(:[^>]*)?>$", alt)) {
@@ -332,11 +336,12 @@ classify_variant_row = function(alt, ref, pos, svtype = NA_character_,
   # --- Sequence-resolved SVs (pbsv, Sniffles2): alleles written out, with
   # INFO SVTYPE DEL/DUP/INV and an END or SVLEN spanning at least
   # .sv_min_length bp; shorter records stay short indels ---
-  if (!is.na(svtype) && svtype %in% c("DEL", "DUP", "INV") && !is.na(end_i) &&
-      !is.na(alt) && !grepl("^<.*>$|[][]", alt) && end_i - pos >= .sv_min_length) {
+  if (!is.na(svtype) && svtype %in% c("DEL", "DUP", "INV") && !is.na(resolved_end) &&
+      !is.na(alt) && !grepl("^<.*>$|[][]", alt) &&
+      resolved_end - pos >= .sv_min_length) {
     return(list(
       type       = svtype,
-      end        = end_i,
+      end        = resolved_end,
       mate_chrom = NA_character_,
       mate_pos   = NA_integer_
     ))

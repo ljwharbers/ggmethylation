@@ -149,6 +149,13 @@ jobs:
               echo "identical: $name"
             fi
           done
+          for f in inst/extdata/*; do
+            name=$(basename "$f")
+            if [ ! -f "tests/testthat/fixtures/$name" ]; then
+              echo "::error file=$f::$name is missing from tests/testthat/fixtures/ (both fixture copies must match)."
+              status=1
+            fi
+          done
           exit $status
 
   figures:
