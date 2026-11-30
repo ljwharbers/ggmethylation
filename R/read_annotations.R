@@ -160,39 +160,45 @@
 .has_annotationdbi = function() requireNamespace("AnnotationDbi", quietly = TRUE)
 
 # Internal helper: gene names for the transcripts `tx_name` of a GFF3 import.
-# A transcript is the feature (mRNA, transcript, lnc_RNA, ...) that exons
-# point to with `Parent`; makeTxDbFromGRanges() names it by its `Name`, or its
-# `ID` when it has none. Its gene is its own `Parent`, named by that feature's
-# `Name` (Ensembl) or `gene` (RefSeq) attribute, falling back to the gene's
-# ID; a transcript without a parent keeps its own `gene` attribute or name.
+# A transcript is a feature (mRNA, transcript, lnc_RNA, ...) that exons point
+# to with `Parent`. makeTxDbFromGRanges() names it by its `transcript_id`,
+# `Name` or `ID` attribute, depending on which the file has; all three are
+# tried. Its gene is its own (first) `Parent`, named by that feature's `Name`
+# (Ensembl, RefSeq), `gene` (RefSeq) or `gene_name` (GENCODE) attribute, then
+# by the transcript's own `gene`/`gene_name`, then by the gene's `ID`; a
+# transcript that cannot be placed keeps its own name.
 .gff3_gene_names = function(tx_name, gr) {
   meta = GenomicRanges::mcols(gr)
   attr_col = function(col) {
     if (is.null(meta[[col]])) rep(NA_character_, length(gr)) else as.character(meta[[col]])
   }
-  ids     = attr_col("ID")
-  nm      = attr_col("Name")
-  gene    = attr_col("gene")
+  ids       = attr_col("ID")
+  nm        = attr_col("Name")
+  gene      = attr_col("gene")
+  gene_nm   = attr_col("gene_name")
+  tx_id_att = attr_col("transcript_id")
   # First Parent of each row (vectorised: GFF3 files have millions of rows)
-  n_par   = lengths(gr$Parent)
+  parents = meta$Parent
+  n_par   = lengths(parents)
+  flat    = as.character(unlist(parents, use.names = FALSE))
   parent1 = rep(NA_character_, length(gr))
-  parent1[n_par > 0L] = as.character(unlist(gr$Parent, use.names = FALSE))[
-    (cumsum(n_par) - n_par + 1L)[n_par > 0L]
-  ]
+  parent1[n_par > 0L] = flat[(cumsum(n_par) - n_par + 1L)[n_par > 0L]]
 
-  # Transcript rows: features that are the parent of an exon
-  is_tx = !is.na(ids) & ids %in% parent1[gr$type == "exon"]
-  tx_rows = which(is_tx)
-  idx = tx_rows[match(tx_name, nm[tx_rows])]
-  by_id = tx_rows[match(tx_name, ids[tx_rows])]
-  idx[is.na(idx)] = by_id[is.na(idx)]
+  # Transcript rows: features that are a parent of an exon (any of its parents)
+  exon_parents = flat[rep(meta$type == "exon", n_par)]
+  tx_rows = which(!is.na(ids) & ids %in% exon_parents)
+  idx = rep(NA_integer_, length(tx_name))
+  for (key in list(tx_id_att, nm, ids)) {
+    hit = tx_rows[match(tx_name, key[tx_rows])]
+    idx[is.na(idx)] = hit[is.na(idx)]
+  }
 
   gene_row  = match(parent1[idx], ids)
-  gene_name = nm[gene_row]
-  gene_name[is.na(gene_name)] = gene[gene_row][is.na(gene_name)]
-  gene_name[is.na(gene_name)] = ids[gene_row][is.na(gene_name)]
-  gene_name[is.na(gene_name)] = gene[idx][is.na(gene_name)]
-  gene_name[is.na(gene_name)] = tx_name[is.na(gene_name)]
+  gene_name = rep(NA_character_, length(tx_name))
+  for (cand in list(nm[gene_row], gene[gene_row], gene_nm[gene_row],
+                    gene[idx], gene_nm[idx], ids[gene_row], tx_name)) {
+    gene_name[is.na(gene_name)] = cand[is.na(gene_name)]
+  }
   gene_name
 }
 
@@ -203,12 +209,12 @@
 .resolve_gene_names = function(txs, txdb, gtf_granges = NULL) {
   if (!is.null(gtf_granges)) {
     tx_name = as.character(txs$tx_name)
-    if (is.null(gtf_granges$transcript_id)) {
-      if (!is.null(gtf_granges$ID) && !is.null(gtf_granges$Parent)) {
-        return(.gff3_gene_names(tx_name, gtf_granges))
-      }
-      return(tx_name)
+    # GFF3 (ID/Parent attributes, which a GTF import never has): genes are
+    # the parents of the transcripts, whatever other attributes the file has
+    if (!is.null(gtf_granges$ID) && !is.null(gtf_granges$Parent)) {
+      return(.gff3_gene_names(tx_name, gtf_granges))
     }
+    if (is.null(gtf_granges$transcript_id)) return(tx_name)
     # Match on transcript_id: in the transcript rows, or, for GTFs without
     # them (e.g. UCSC Table Browser exports: exon/CDS rows only), in any row
     # carrying a transcript_id (the first one per transcript).
@@ -334,8 +340,9 @@ clear_annotation_cache = function() {
 #'
 #' Genes are labelled by the names the source carries: a GTF (and so the
 #' `genome` shorthand) gives its `gene_name` attribute (falling back to
-#' `gene_id`); a GFF3 gives the `Name` (Ensembl) or `gene` (RefSeq) attribute
-#' of each transcript's parent gene (falling back to the gene's `ID`); a
+#' `gene_id`); a GFF3 gives the `Name` (Ensembl, RefSeq), `gene` (RefSeq) or
+#' `gene_name` (GENCODE) attribute of each transcript's parent gene (falling
+#' back to the gene's `ID`); a
 #' `TxDb` gives its gene IDs (e.g. Entrez IDs for the UCSC `knownGene`
 #' packages), because a `TxDb` holds no gene symbols. Use a GTF or GFF3 when
 #' the track should show gene symbols.
