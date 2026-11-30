@@ -33,8 +33,8 @@
 #' @param region Character. Genomic region string, e.g. `"chr1:1000-2000"`.
 #'   The same format accepted by [read_methylation()].
 #' @param bnd_match_tol Single non-negative number. Position tolerance (bp)
-#'   used by [plot_methylation()] when matching reads' supplementary-alignment
-#'   (SA) position to the mate position of the BND calls here; matched reads
+#'   used by [plot_methylation()] when matching either end of reads'
+#'   supplementary alignments (SA) to the mate position of the BND calls here; matched reads
 #'   get a border on their SA indicator (requires `show_supplementary = TRUE`).
 #'   Default `50`.
 #'

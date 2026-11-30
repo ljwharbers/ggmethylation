@@ -1,3 +1,143 @@
+# ggmethylation 0.7.0
+
+A correctness pass over reading, the insertion-locus functions, the variant
+and gene tracks and the main plot, plus CI checks on every pull request.
+Several figures and tables that looked plausible were wrong; those are under
+"Bug fixes".
+
+## Breaking changes
+
+- `read_methylation()` errors on a non-whole or out-of-range `min_mapq`,
+  `min_read_length` or `seed`, a fractional or non-numeric `snv$position`,
+  and a non-character `mod_code` (write `"76792"`, not `76792`; a factor
+  still works). These were truncated silently (`min_mapq = 20.5`), failed
+  with "missing value where TRUE/FALSE needed" (`min_read_length = 3e9`) or
+  gave a raw `set.seed()` error.
+- An invalid `strand_filter` gives "`strand_filter` must be NULL or one or
+  more of "+", "-"."; `character(0)` and `NA` are errors.
+- With several modification codes, `summary()` reports
+  `overall_mean_mod_prob` per code (a named vector) and `$groups` has one row
+  per group and code (new `mod_code` column); `print()` shows a mean per
+  code. Different modifications were pooled into one "mean methylation".
+  Objects with one code print and summarise as before.
+- `read_annotations()` errors for an unsupported or non-string `genome`
+  (`genome = 1` silently downloaded hg38), a `gtf` that is neither an
+  existing file nor a URL, and a `txdb` that is not a `TxDb`. `region` is
+  checked before anything is downloaded or imported.
+- `read_variants()` types a symbolic ALT with a subtype by its base type
+  (`<DUP:TANDEM>` is `"DUP"`, not `"DUP:TANDEM"`), and a sequence-resolved
+  record with `SVTYPE` DEL/DUP/INV and an `END` or `SVLEN` spanning at least
+  50 bp (as pbsv and Sniffles2 write them) as `"DEL"`/`"DUP"`/`"INV"` instead
+  of `"deletion"`. Both are now drawn.
+- GFF3 input to `read_annotations()` labels genes with the parent gene's
+  `Name`/`gene`/`gene_name` (else its ID) instead of transcript names, and
+  `collapse_transcripts` collapses per gene.
+
+## New features
+
+- `$reads` has the columns `sa_end`, `sa_end_left` and `sa_end_right`: the
+  last reference base of the first, left-flank and right-flank SA partner.
+- `list_insertion_loci()` returns `anchor_min` and `anchor_max` (the span of
+  the carriers' anchors) and a `carrier_anchors` list-column (each carrier's
+  insertion anchor, named by read).
+- `print()` of a `variant_data` object has an "other" line, so the per-type
+  counts add up to the total.
+
+## Behaviour changes
+
+- Ungrouped single-sample plots with several modification codes tell the
+  codes apart by line type in one colour, like every other smooth panel,
+  instead of by ggplot2's default colours.
+- The gap between reads in a lane grows with the region: two arrowhead
+  widths between reads, two SA-marker widths next to a marker (never below
+  the previous 10 / 100 bp). In wide regions an arrowhead no longer covers
+  the next read. Lanes shift slightly, also in the fixture figures.
+- In binary mode the "Call" legend always lists unmethylated and methylated
+  (and ambiguous when `call_ambiguous` > 0), also for classes absent from the
+  data, in `plot_methylation()` and `plot_insertion_locus()`.
+- The smoothed panel of `plot_insertion_locus()` has the same y-axis title
+  as `plot_methylation()`.
+- Gene track: a transcript without a visible intron gets a white strand
+  arrow on its exon, arrows stay inside introns, and the minimum intron
+  width for an arrow is 3% of the view instead of 200 bp.
+
+## Bug fixes
+
+- `read_methylation(strand_filter = NULL)` kept plus-strand reads only; it
+  now means both strands.
+- SA markers are validated against a VCF BND when either end of the
+  supplementary alignment lies within `bnd_match_tol` of the mate position.
+  Only the leftmost position counted, so partners of `t]p]` / `]p]t`
+  breakends, which end at the mate, never validated.
+- `per_group_downsample = TRUE` warns when no read with a group is left
+  after filtering (it returned an empty object silently).
+- `merge_methylation()` accepts samples with the same modification codes in
+  a different order; the first sample's order is used.
+- `list_insertion_loci()`: for a locus whose anchors chain further than
+  `tol_pos` from the median anchor, every carrier's inserted-base calls count
+  towards `mean_ins_mod_prob` (only those within `tol_pos` of `anchor_pos`
+  did), a read with another-length insertion anywhere in the locus is no
+  longer a non-carrier, and non-carriers must span `anchor_min - tol_pos` to
+  `anchor_max + tol_pos`. A carrier's calls come from its recorded insertion
+  only. `plot_insertion_locus()` draws every carrier's inserted bases for
+  such loci and still accepts locus rows from older versions.
+- `list_insertion_loci()` reported zero non-carriers for objects whose
+  `$reads` has no `bam_pos` column.
+- `plot_insertion_locus()` shortens flanks that reach past the region of
+  `data`, where there are no calls, and says so; read bars used to continue
+  past the last call. Its lanes are packed on what is drawn, so carriers of a
+  chained locus no longer overlap in one lane, and axis labels on a
+  shortened flank no longer collide.
+- A deletion crossing the edge of the plotted region no longer breaks the
+  smooth line and the delta area when only a few reads carry it: reads count
+  as spanning a deletion by their full alignment, not the region-clipped
+  span.
+- `plot_methylation(show_delta = TRUE)` stopped with "arguments imply
+  differing number of rows" when the two groups share no smoothed position;
+  the delta panel is now skipped with a message.
+- Multi-sample binary figures show one merged "Call" legend, and a sample
+  without sites no longer adds a probability colour bar.
+- In multi-sample figures with several modification codes every read panel
+  has the same code strips, in `mod_code` order.
+- SV bars start at `POS + 1` (POS is the padding base before the event); the
+  stored `position` is still the VCF POS. The `<DEL>` in the shipped
+  `synthetic.vcf.gz` has `END=4049`, matching the reads' deletion of
+  3900-4049.
+- Gene track: a coding transcript whose CDS lies outside the view keeps
+  UTR-height boxes (it was drawn as non-coding), and a view inside an intron
+  gets a strand arrow.
+- `read_annotations()` with a `TxDb` labels genes with gene IDs; the
+  documented symbol lookup could never succeed and is removed from the code
+  and the documentation.
+- An interrupted or timed-out genome GTF download is no longer reused as
+  the cache: it is written to a `.part` file, with a longer timeout.
+
+## Performance
+
+- Lane packing and SA markers are vectorised: packing 2,000 mutually
+  overlapping reads takes about 0.05 s instead of 3-4 s, with the same
+  lanes.
+- CIGAR decomposition, query-to-reference mapping and SNV genotyping are
+  vectorised (3-8x faster on long CIGARs), and the reference width is
+  computed once per read instead of three times before downsampling.
+- `list_insertion_loci()` clusters lengths in linear time.
+
+## Internal
+
+- Pull requests run, next to `R CMD check` (now also on Windows): the
+  integration tests on the shipped synthetic BAM (they compare
+  `read_methylation()` with what Rsamtools reads, and a skip fails the job),
+  a check that `man/` and `NAMESPACE` are current, the `=`-assignment and
+  ASCII-string rules, identical fixture copies, a rendered figure set
+  uploaded as an artifact, and coverage (informational). The scripts are in
+  `tools/`.
+- `ref_to_seq()` is replaced by `.ref_to_query()`; the MM entry grammar and
+  the REF/ALT classification each exist once. `.check_choice()` and
+  `.check_character()` join the shared argument checks. `BiocGenerics` is no
+  longer used.
+- `sort_by = "mean_mod_prob"` is documented as pooling all modification
+  codes.
+
 # ggmethylation 0.6.0
 
 A maintenance release: hard-clipped reads no longer get misplaced calls,

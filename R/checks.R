@@ -46,6 +46,16 @@
   x
 }
 
+# A single string that is one of `choices`.
+.check_choice = function(x, name, choices) {
+  .check_string(x, name)
+  if (!x %in% choices) {
+    stop(sprintf("`%s` must be one of %s, not \"%s\".", name,
+                 paste0("\"", choices, "\"", collapse = ", "), x), call. = FALSE)
+  }
+  x
+}
+
 # A non-empty character vector without NAs or empty strings. With `choices`,
 # every element must be one of them. With `allow_null`, NULL is accepted and
 # returned as is.

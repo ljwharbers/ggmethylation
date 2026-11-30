@@ -16,5 +16,7 @@
 }
 \description{
 The median aligned length is the reference span of each read's full
-alignment, not of the part inside the queried region.
+alignment, not of the part inside the queried region. For grouped data
+the mean modification probability of each group is shown, one per code
+when the object holds several modification codes.
 }

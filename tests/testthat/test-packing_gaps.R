@@ -35,8 +35,10 @@ test_that("the mark widths scale with the region and the SA marker with grouping
   expect_equal(w$sa_marker, 150)
   expect_equal(.read_mark_widths(1000, 51000, grouped = TRUE)$sa_marker, 225)
   g = .packing_gaps(w)
-  expect_equal(g$gap, 150)
+  # Two marks can face each other in one gap, so twice the width.
+  expect_equal(g$gap, 300)
   expect_equal(g$clip_gap, 300)
+  expect_equal(.packing_gaps(.read_mark_widths(1000, 51000, grouped = TRUE))$clip_gap, 450)
   # Small regions keep the fixed minimum gaps.
   g_small = .packing_gaps(.read_mark_widths(1000, 2000, grouped = TRUE))
   expect_equal(g_small$gap, 10)
@@ -44,29 +46,31 @@ test_that("the mark widths scale with the region and the SA marker with grouping
 })
 
 test_that("in a 50 kb region a read does not share a lane under an arrowhead", {
-  # Read a (+ strand) ends at 20000; its arrowhead reaches 20150.
+  # Read a (+ strand) ends at 20000; its arrowhead reaches 20150, and a "-"
+  # read after it would draw its own 150 bp arrowhead towards it.
   expect_equal(lanes_of(gap_data(gap_reads(20050L))), c(1L, 2L))
-  expect_equal(lanes_of(gap_data(gap_reads(20151L))), c(1L, 1L))
+  expect_equal(lanes_of(gap_data(gap_reads(20151L))), c(1L, 2L))
+  expect_equal(lanes_of(gap_data(gap_reads(20301L))), c(1L, 1L))
 })
 
-test_that("in a 50 kb region the SA gap leaves room for marker plus arrowhead", {
-  # A right SA marker (150 bp ungrouped, 225 grouped) plus the next read's
-  # arrowhead (150 bp).
+test_that("in a 50 kb region the SA gap leaves room for two facing marks", {
+  # A right SA marker (150 bp ungrouped, 225 grouped) and room for a second
+  # one facing it.
   sides = c("right", NA_character_)
   expect_equal(lanes_of(gap_data(gap_reads(20250L, sides))), c(1L, 2L))
   expect_equal(lanes_of(gap_data(gap_reads(20301L, sides))), c(1L, 1L))
   grouped = gap_reads(20301L, sides, group = c("1", "1"))
   expect_equal(lanes_of(gap_data(grouped)), c(1L, 2L))
-  grouped$start[2L] = 20376L
+  grouped$start[2L] = 20451L
   expect_equal(lanes_of(gap_data(grouped)), c(1L, 1L))
 })
 
 test_that("small regions pack as before", {
-  md = gap_data(gap_reads(20011L), region_end = 3000L)  # arrow_w = 6
+  md = gap_data(gap_reads(20011L), region_end = 2500L)  # arrow_w = 4.5
   expect_equal(lanes_of(md), c(1L, 1L))
-  md = gap_data(gap_reads(20010L), region_end = 3000L)
+  md = gap_data(gap_reads(20010L), region_end = 2500L)
   expect_equal(lanes_of(md), c(1L, 2L))
-  md = gap_data(gap_reads(20101L, c("right", NA)), region_end = 3000L)
+  md = gap_data(gap_reads(20101L, c("right", NA)), region_end = 2500L)
   expect_equal(lanes_of(md), c(1L, 1L))
 })
 

@@ -21,21 +21,23 @@ Exactly one of \code{genome}, \code{gtf}, or \code{txdb} must be provided.}
 \item{txdb}{A \code{TxDb} object (from the \code{GenomicFeatures} package), or \code{NULL}.
 Exactly one of \code{genome}, \code{gtf}, or \code{txdb} must be provided.}
 
-\item{gtf}{Character. Path to a local GTF or GFF annotation file, or \code{NULL}.
-Exactly one of \code{genome}, \code{gtf}, or \code{txdb} must be provided.}
+\item{gtf}{Character. Path to an existing local GTF or GFF annotation file,
+or its URL, or \code{NULL}. Exactly one of \code{genome}, \code{gtf}, or \code{txdb} must be
+provided.}
 
 \item{region}{Character. Genomic region string in the format
 \code{"chr:start-end"} (e.g., \code{"chr1:1000000-2000000"}). The same format
-accepted by \code{\link[=read_methylation]{read_methylation()}}.
+accepted by \code{\link[=read_methylation]{read_methylation()}}. It is checked before any annotation
+is downloaded or imported.
 If the region's chromosome is not among the annotation's sequences
 (e.g. \code{"chr1"} vs \code{"1"}), a warning is issued and an empty
 \code{gene_annotations} object is returned.}
 
 \item{collapse_transcripts}{Logical. When \code{TRUE} (default), only one
 canonical transcript per gene is retained (longest CDS, or longest span
-if no CDS data are available). For a \code{txdb}, genes are identified
-through \code{AnnotationDbi} (Suggests); without it every transcript is
-named, and kept, as its own gene.}
+if no CDS data are available). For a \code{txdb}, genes are identified by
+their gene ID through \code{AnnotationDbi} (Suggests); without it every
+transcript is named, and kept, as its own gene.}
 }
 \value{
 A \code{gene_annotations} S3 object (a list) with elements:
@@ -58,9 +60,18 @@ the region. Columns: \code{tx_id}, \code{tx_name}, \code{gene_name}, \code{stran
 Extracts transcript and exon models overlapping a given genomic region from
 a UCSC genome shorthand, a local GTF/GFF file, or a pre-built \code{TxDb} object.
 The result is used as the \code{annotations} argument to \code{\link[=plot_methylation]{plot_methylation()}} to
-add a gene track with canonical gene symbols.
+add a gene track.
 }
 \details{
+Genes are labelled by the names the source carries: a GTF (and so the
+\code{genome} shorthand) gives its \code{gene_name} attribute (falling back to
+\code{gene_id}); a GFF3 gives the \code{Name} (Ensembl, RefSeq), \code{gene} (RefSeq) or
+\code{gene_name} (GENCODE) attribute of each transcript's parent gene (falling
+back to the gene's \code{ID}); a
+\code{TxDb} gives its gene IDs (e.g. Entrez IDs for the UCSC \code{knownGene}
+packages), because a \code{TxDb} holds no gene symbols. Use a GTF or GFF3 when
+the track should show gene symbols.
+
 The recommended approach is to use the \code{genome} shorthand (\code{"hg38"} or
 \code{"chm13"}), which automatically downloads the UCSC ncbiRefSeq GTF on first
 use and caches it locally for subsequent calls. GTF files can be large
@@ -107,7 +118,7 @@ ann = read_annotations(genome = "chm13", region = "chr8:127730000-127760000")
 # Change the cache directory (e.g. to scratch on HPC)
 options(ggmethylation.cache_dir = "/scratch/myproject/gtf_cache")
 
-# From a pre-built TxDb package
+# From a pre-built TxDb package (genes are labelled with Entrez IDs)
 library(TxDb.Hsapiens.UCSC.hg38.knownGene)
 ann = read_annotations(txdb = TxDb.Hsapiens.UCSC.hg38.knownGene,
                        region = "chr1:1000000-2000000")

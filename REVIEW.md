@@ -7,15 +7,21 @@ tests, `R CMD check` or a figure pass or fail.
 
 ## Tests and checks
 
-- CI (`.github/workflows/R-CMD-check.yaml`) runs `R CMD check` with warnings as errors,
-  which runs the unit tests, the help-page examples and the vignette on the shipped
-  synthetic fixture. The integration tests (`tests/testthat/test-integration.R`) need a
-  real BAM and **always skip in CI**. Ask in the summary for a run with
-  `GGMETHYLATION_TEST_BAM` set when a PR changes MM/ML parsing, read filtering or CIGAR
-  handling.
+- CI runs `R CMD check` (`.github/workflows/R-CMD-check.yaml`, warnings as errors; unit
+  tests, help-page examples and the vignette on the shipped fixture) and the jobs in
+  `.github/workflows/pr-checks.yaml`: the integration tests
+  (`tests/testthat/test-integration.R`) on the shipped synthetic BAM, failing on any skip;
+  `man/` and `NAMESPACE` current; the `=`-assignment and ASCII-string house rules
+  (`tools/check_assignment.R`, `tools/check_ascii_strings.R`); identical fixture copies;
+  rendered review figures; and coverage (informational). The fixture run does not replace
+  real data: ask in the summary for a run with `GGMETHYLATION_TEST_BAM` set to a real
+  modBAM when a PR changes MM/ML parsing, read filtering or CIGAR handling.
 - A change to what a plot looks like cannot be judged by the suite: most plot tests
-  assert on layers, scales and data, not on pixels. Ask for a rendered figure in the
-  summary, naming the call to render.
+  assert on layers, scales and data, not on pixels. The `Review figures` job renders the
+  standard figure set from the fixture (`tools/render_review_figures.R`; also on the
+  default `pdf()` device) and uploads it as the `review-figures` artifact of the PR checks
+  run. Ask in the summary for a human to look at the named figure, and for a figure
+  outside that set, name the call to render.
 - Flag new behaviour without a test, and tests that only assert "no error" where a value,
   a layer or a message could be checked.
 - New parser cases are unit tests on `.parse_mods()` / `parse_mm_ml()`, not edits to the

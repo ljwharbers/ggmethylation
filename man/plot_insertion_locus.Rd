@@ -26,7 +26,9 @@ for \code{data}, e.g. \code{loci[1, ]} or \code{loci[loci$locus_id == id, ]}. It
 the locus' carrier and non-carrier reads and the clustering tolerances.}
 
 \item{flank}{Positive integer. Number of reference base pairs to show on
-each side of the insertion (default 200).}
+each side of the insertion (default 200). A flank that reaches past the
+region of \code{data} (which holds no calls outside it) is shortened to the
+region, with a message.}
 
 \item{show_smoothed}{Logical. Whether to add a loess-smoothed modification
 probability panel below the read panel (default \code{TRUE}). It has one line
@@ -82,6 +84,14 @@ reference coordinates in the flanks and the inserted-base range in the
 middle; dashed lines mark the two insertion boundaries. Inserted bases
 beyond \code{W} (carriers with a longer insertion than the median) are not drawn;
 such carriers are marked with \code{>} at the right boundary.
+
+The same mapping holds for every read. A carrier whose own insertion is
+anchored at \code{a} != \code{A} (anchors of one locus can differ by up to
+\code{anchor_max - anchor_min}) still has its inserted bases drawn in the
+insertion block, and its reference bases keep their reference columns, so
+that a column is the same reference base in every read. For such a carrier
+the reference bases between \code{a} and \code{A} therefore appear on the other side
+of its insertion from where they lie in the read.
 
 Use \code{\link[=list_insertion_loci]{list_insertion_loci()}} to find loci; pass one row of its output.
 

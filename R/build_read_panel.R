@@ -10,13 +10,14 @@
   list(arrow = arrow, sa_marker = if (isTRUE(grouped)) arrow * 1.5 else arrow)
 }
 
-# Packing gaps for pack_reads() that leave room for those marks: at least an
-# arrowhead between reads in a lane, and a marker plus the next read's
-# arrowhead next to an SA marker. Never below the fixed 10 / 100 bp of small
-# regions.
+# Packing gaps for pack_reads() that leave room for those marks. Two marks can
+# face each other in one gap (the arrowhead of a "+" read and that of the "-"
+# read after it; a right SA marker and the next read's left one), so the gap
+# is two arrowheads between reads and two markers next to an SA marker. Never
+# below the fixed 10 / 100 bp of small regions.
 .packing_gaps = function(widths) {
-  list(gap = max(10, widths$arrow),
-       clip_gap = max(100, widths$sa_marker + widths$arrow))
+  list(gap = max(10, 2 * widths$arrow),
+       clip_gap = max(100, 2 * widths$sa_marker))
 }
 
 # Split reads into non-deletion sub-segments for IGV-style gap display.

@@ -172,7 +172,7 @@ classify_read_pos = function(md) {
         return("deletion-outside")
 
       # Map ref position to query position to inspect the base
-      q_pos = ggmethylation:::ref_to_seq(cigar, bam_pos, p)
+      q_pos = ggmethylation:::.ref_to_query(cigar, bam_pos, p)
       if (is.na(q_pos) || q_pos < 1L || q_pos > nchar(seq_str))
         return("deletion-outside")
 

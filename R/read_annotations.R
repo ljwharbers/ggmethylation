@@ -454,12 +454,7 @@ read_annotations = function(genome = NULL, txdb = NULL, gtf = NULL, region,
     stop("One of `genome`, `txdb`, or `gtf` must be provided.", call. = FALSE)
   }
   if (has_genome) {
-    .check_string(genome, "genome")
-    if (!genome %in% names(.genome_gtf_urls)) {
-      stop(sprintf("`genome` must be one of %s, not \"%s\".",
-                   paste0("\"", names(.genome_gtf_urls), "\"", collapse = ", "),
-                   genome), call. = FALSE)
-    }
+    .check_choice(genome, "genome", names(.genome_gtf_urls))
   }
   if (has_gtf) {
     .check_string(gtf, "gtf")

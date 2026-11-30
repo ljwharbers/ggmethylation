@@ -151,7 +151,9 @@
 #'   * **SNV**: a small black asterisk at the variant position on each read
 #'     whose base there equals the ALT allele. Reads with the REF or another
 #'     base are not marked; no base letters are drawn.
-#'   * **DEL, DUP, INV** (symbolic SVs with an `END`): a styled segment on
+#'   * **DEL, DUP, INV** (symbolic SVs with an `END`, also with a subtype such
+#'     as `<DUP:TANDEM>`, and sequence-resolved SVs of at least 50 bp with
+#'     `SVTYPE` and `END`; drawn from `POS + 1` to `END`): a styled segment on
 #'     every read overlapping the SV span, clipped to the read and the region:
 #'     DEL a dark red line with end ticks, DUP two teal parallel lines, INV a
 #'     purple dashed line. Chevrons (« ») mark a span cut at the region
