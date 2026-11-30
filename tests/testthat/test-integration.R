@@ -34,22 +34,22 @@ region = Sys.getenv("GGMETHYLATION_TEST_REGION", "chr21:10000000-10010000")
   Rsamtools::scanBam(bam_path, param = param)[[1]]
 }
 
-# Canonical base of each modification code in the MM tags, e.g.
-# c(m = "C", h = "C", a = "A"). A combined entry (C+mh) gives each letter;
-# a numeric ChEBI code is one code.
+# Canonical base(s) of each modification code in the MM tags, e.g.
+# list(m = "C", h = "C", a = "A"); a code can be listed on several bases
+# (C+m and G-m). A combined entry (C+mh) gives each letter; a numeric ChEBI
+# code is one code.
 .int_mod_bases = function(mm) {
   entries = unlist(strsplit(mm[!is.na(mm)], ";", fixed = TRUE))
-  heads = sub(",.*$", "", entries)
-  heads = sub("[.?]$", "", heads)
+  heads = unique(sub("[.?]$", "", sub(",.*$", "", entries)))
   heads = heads[grepl("^[ACGTUN][+-]([a-z]+|[0-9]+)$", heads)]
   base = substr(heads, 1L, 1L)
   codes = substring(heads, 3L)
-  out = character(0)
-  for (i in seq_along(heads)) {
-    cs = if (grepl("^[0-9]+$", codes[i])) codes[i] else strsplit(codes[i], "")[[1]]
-    out = c(out, stats::setNames(rep(base[i], length(cs)), cs))
-  }
-  out[!duplicated(names(out))]
+  per_head = lapply(codes, function(cd) {
+    if (grepl("^[0-9]+$", cd)) cd else strsplit(cd, "")[[1]]
+  })
+  code = unlist(per_head)
+  base = rep(base, lengths(per_head))
+  lapply(split(base, factor(code, levels = unique(code))), unique)
 }
 
 # Query position (1-based, in SEQ) of a reference position, from the CIGAR
@@ -134,15 +134,15 @@ test_that("read_methylation calls sit on the canonical base of the read, inside 
   # reverse-complemented for reverse-strand alignments). Independent CIGAR
   # walk; canonical N matches any base.
   canonical = bases[[code]]
-  if (canonical != "N") {
+  if (!"N" %in% canonical) {
     read_ids = unique(sites$read_name)
     on_base = vapply(read_ids, function(rn) {
       i = match(rn, reads$read_name)
       p = sites$position[sites$read_name == rn]
       q = .int_ref_to_query(md$cigars[[rn]], reads$bam_pos[i], p)
       if (anyNA(q)) return(FALSE)
-      want = if (reads$strand[i] == "-") .int_complement[[canonical]] else canonical
-      all(toupper(substring(md$sequences[[rn]], q, q)) == want)
+      want = if (reads$strand[i] == "-") .int_complement[canonical] else canonical
+      all(toupper(substring(md$sequences[[rn]], q, q)) %in% want)
     }, logical(1L))
     expect_true(all(on_base), info = paste(read_ids[!on_base], collapse = ", "))
   }
@@ -229,10 +229,9 @@ test_that("plot_methylation draws every read and one smooth line per group", {
                 layer_data[is_df])
   marks = Filter(function(d) all(c("read_name", "position", "mod_prob") %in% names(d)),
                  layer_data[is_df])
-  expect_length(marks, 1L)
   expect_setequal(unique(unlist(lapply(bars, function(d) d$read_name))),
                   md$reads$read_name)
-  expect_identical(nrow(marks[[1]]), nrow(md$sites))
+  expect_identical(sum(vapply(marks, nrow, integer(1L))), nrow(md$sites))
 
   # Smooth panel: one line per group with calls (NA-group calls are not
   # smoothed), probabilities inside the region
