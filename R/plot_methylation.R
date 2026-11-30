@@ -223,7 +223,9 @@
 #'   the two groups (group2 - group1), filled with the colour of whichever
 #'   group is higher. Requires `data` to be grouped (`group_tag` or `snv` in
 #'   [read_methylation()]) with exactly two distinct group values and a single
-#'   modification code; otherwise the panel is skipped with a message. Not
+#'   modification code; otherwise the panel is skipped with a message. It is
+#'   also skipped (with a message) when the two groups' smoothed values share
+#'   no position, e.g. sites that do not overlap. Not
 #'   supported for multi-sample data (`multi_methylation_data`); the argument
 #'   is accepted there but ignored (with a message). Default `FALSE`.
 #'

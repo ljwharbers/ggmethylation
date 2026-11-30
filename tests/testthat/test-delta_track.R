@@ -299,3 +299,56 @@ test_that("group_colours still reach the delta panel under cigar masking", {
   )
   expect_equal(delta_fills(p), "purple")
 })
+
+# --- Delta that is NA everywhere --------------------------------------------
+
+# Two groups whose sites do not overlap (or a group with a single unique
+# position on the shared grid) give a delta that is NA at every grid point.
+make_disjoint_delta_md = function(pos1, pos2, prob1 = 0.2, prob2 = 0.8) {
+  reads = data.frame(
+    read_name = c("r1", "r2", "r3"), start = 1000L, end = 2000L, strand = "+",
+    group = c("1", "2", "2"), clip_side = NA_character_,
+    sa_chrom = NA_character_, stringsAsFactors = FALSE
+  )
+  sites = rbind(
+    data.frame(read_name = "r1", position = pos1, mod_prob = prob1,
+               mod_code = "m", group = "1", stringsAsFactors = FALSE),
+    data.frame(read_name = rep(c("r2", "r3"), length.out = length(pos2)),
+               position = pos2, mod_prob = prob2,
+               mod_code = "m", group = "2", stringsAsFactors = FALSE)
+  )
+  md = make_test_data(reads, sites)
+  md$group_tag = "HP"
+  md
+}
+
+test_that(".delta_ribbon_data returns empty bands for an all-NA delta", {
+  bands = .delta_ribbon_data(data.frame(position = 1:5 * 100, delta = NA_real_))
+  expect_equal(nrow(bands), 0L)
+  expect_true(all(c("position", "delta", "ymin", "ymax", "sign", "piece", "run") %in%
+                    names(bands)))
+})
+
+test_that("show_delta skips the panel when the groups' sites do not overlap", {
+  md = make_disjoint_delta_md(seq(1050, 1350, by = 25), seq(1650, 1950, by = 25))
+  expect_message(
+    p <- plot_methylation(md, show_delta = TRUE, show_supplementary = FALSE),
+    "Delta track has no position where both groups have data; skipping."
+  )
+  # Read panel and smooth panel only; the smooth panel keeps its x-axis title.
+  expect_length(p$patches$plots, 1L)
+  p_plain = plot_methylation(md, show_supplementary = FALSE)
+  expect_equal(p[[2]]$labels$x, "Genomic position (bp)")
+  expect_equal(p[[2]]$theme$axis.title.x, p_plain[[2]]$theme$axis.title.x)
+})
+
+test_that("show_delta skips the panel when a binary group keeps one position", {
+  md = make_disjoint_delta_md(seq(1050, 1950, by = 25), rep(1500, 3),
+                              prob1 = 0.9, prob2 = c(0.9, 0.1, 0.9))
+  expect_message(
+    p <- plot_methylation(md, show_delta = TRUE, call_threshold = 0.5,
+                          show_supplementary = FALSE),
+    "Delta track has no position where both groups have data; skipping."
+  )
+  expect_length(p$patches$plots, 1L)
+})

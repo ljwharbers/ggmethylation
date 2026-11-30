@@ -261,6 +261,12 @@
     delta_df = .break_delta_on_deletions(delta_df, data$cigar_features, data$reads,
                                          opts$min_indel_size)
   }
+  # No grid point where both groups have a value (sites that do not overlap,
+  # or a group left with a single position): nothing to draw.
+  if (all(is.na(delta_df$delta))) {
+    message("Delta track has no position where both groups have data; skipping.")
+    return(NULL)
+  }
   # Colour the delta area by whichever group is higher, using the same
   # resolved group colours as the read and smooth panels.
   group_colours = .resolve_group_colours(opts$group_colours, delta_groups)

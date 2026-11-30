@@ -55,12 +55,15 @@
   df    = df[keep, , drop = FALSE]
   piece = piece[keep]
 
+  # rep() keeps the zero baseline as long as the data (an all-NA delta leaves
+  # no rows, and a length-1 `0` cannot be recycled into them).
+  zero = rep(0, nrow(df))
   bands = rbind(
-    data.frame(position = df$position, delta = df$delta, ymin = 0,
+    data.frame(position = df$position, delta = df$delta, ymin = zero,
                ymax = pmax(df$delta, 0), sign = rep("pos", nrow(df)),
                piece = piece, stringsAsFactors = FALSE),
     data.frame(position = df$position, delta = df$delta,
-               ymin = pmin(df$delta, 0), ymax = 0, sign = rep("neg", nrow(df)),
+               ymin = pmin(df$delta, 0), ymax = zero, sign = rep("neg", nrow(df)),
                piece = piece, stringsAsFactors = FALSE)
   )
   bands$run = paste(bands$sign, bands$piece, sep = "_")
