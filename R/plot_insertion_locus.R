@@ -169,21 +169,11 @@ plot_insertion_locus = function(data, locus,
   sep2  = anchor + mid_width - 0.5   # insertion | right flank
   x_lim = c(lo - 0.5, hi + mid_width + 0.5)
 
-  # --- 3. Lanes: carriers on top, then a blank lane, then non-carriers ---
+  # --- 3. Read segments in stitched coordinates ---
   carrier_reads$carrier_status    = rep("carrier",     nrow(carrier_reads))
   noncarrier_reads$carrier_status = rep("non-carrier", nrow(noncarrier_reads))
-  carrier_reads$lane = pack_reads(carrier_reads)
-  n_carrier_lanes    = max(carrier_reads$lane)
-  separator_lane     = NULL
-  reads_packed       = carrier_reads
-  if (nrow(noncarrier_reads) > 0L) {
-    noncarrier_reads$lane = pack_reads(noncarrier_reads) + n_carrier_lanes + 1L
-    reads_packed          = rbind(carrier_reads, noncarrier_reads)
-    separator_lane        = n_carrier_lanes + 1L
-  }
-  n_lanes = max(reads_packed$lane)
-
-  # --- 4. Read polygons in stitched coordinates ---
+  reads_packed = rbind(carrier_reads, noncarrier_reads)
+  reads_packed$lane = rep(NA_integer_, nrow(reads_packed))
   segs_all = do.call(rbind, lapply(seq_len(nrow(reads_packed)), function(i) {
     .stitched_segments(reads_packed[i, , drop = FALSE], carrier_ins_len,
                        anchor, mid_width, lo, hi)
@@ -192,7 +182,37 @@ plot_insertion_locus = function(data, locus,
 
   half_height = 0.4
   arrow_w     = 0.03 * (hi - lo + 1 + mid_width)
-  poly_data   = .make_read_polygons(segs_all, arrow_w, half_height)
+
+  # --- 4. Lanes: carriers on top, then a blank lane, then non-carriers ---
+  # Packed on the drawn (stitched) extent of each read, not its reference
+  # span: every carrier's extent includes the insertion block, and the gap
+  # leaves room for an arrowhead. A read with nothing drawn gets an empty
+  # extent at the left boundary.
+  ext_lo = tapply(segs_all$start, segs_all$read_name, min)
+  ext_hi = tapply(segs_all$end, segs_all$read_name, max)
+  extent = function(rd) {
+    data.frame(read_name = rd$read_name,
+               start = unname(ifelse(rd$read_name %in% names(ext_lo),
+                                     ext_lo[rd$read_name], sep1)),
+               end   = unname(ifelse(rd$read_name %in% names(ext_hi),
+                                     ext_hi[rd$read_name], sep1)))
+  }
+  lane_gap = max(10, arrow_w)
+  is_carrier = reads_packed$carrier_status == "carrier"
+  reads_packed$lane[is_carrier] = pack_reads(extent(reads_packed[is_carrier, ]),
+                                             gap = lane_gap)
+  n_carrier_lanes = max(reads_packed$lane[is_carrier])
+  separator_lane  = NULL
+  if (any(!is_carrier)) {
+    reads_packed$lane[!is_carrier] =
+      pack_reads(extent(reads_packed[!is_carrier, ]), gap = lane_gap) +
+      n_carrier_lanes + 1L
+    separator_lane = n_carrier_lanes + 1L
+  }
+  n_lanes = max(reads_packed$lane)
+  segs_all$lane = reads_packed$lane[match(segs_all$read_name, reads_packed$read_name)]
+
+  poly_data = .make_read_polygons(segs_all, arrow_w, half_height)
 
   # --- 5. Modification calls in stitched coordinates ---
   lane_map = reads_packed[, c("read_name", "lane", "carrier_status"), drop = FALSE]

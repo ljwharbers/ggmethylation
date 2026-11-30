@@ -382,6 +382,60 @@ test_that("the window is clipped to the region of `data` (B3)", {
   expect_equal(min(layer_of(p, "GeomPolygon")$x), 949.5)
 })
 
+# --- B5: lanes are packed on what is drawn ---
+
+test_that("reads sharing a lane do not overlap as drawn (B5)", {
+  # Carriers a (aligned 1-105, insertion at 100) and b (120-400, at 127) do
+  # not overlap on the reference, 15 bp apart; with tol_pos 30 they form one
+  # locus (A = 113). Drawn, both insertion blocks fill x 112.5-412.5, and a's
+  # arrowhead (3% of the window, here 15 bp) reaches past 120.
+  md = pil_md()
+  md$reads = md$reads[1:2, ]
+  md$reads$read_name = c("a", "b")
+  md$reads$start = md$reads$bam_pos = c(1L, 120L)
+  md$reads$end = c(105L, 400L)
+  md$reads$bam_end = md$reads$end
+  md$cigar_features = md$cigar_features[1:2, ]
+  md$cigar_features$read_name = c("a", "b")
+  md$cigar_features$ref_start = c(100L, 127L)
+  md$cigar_features$length = 300L
+  md$sites = md$sites[0L, ]
+  md$insertion_sites = md$insertion_sites[0L, ]
+  locus = list_insertion_loci(md, tol_pos = 30L, min_reads = 2L)
+  expect_equal(locus$anchor_pos, 113L)
+  p = plot_insertion_locus(md, locus, flank = 100L, show_smoothed = FALSE)
+  polys = layer_of(p, "GeomPolygon")
+  # One row per polygon (read segment, arrowhead included): lane and x range.
+  pg = do.call(rbind, lapply(split(polys, polys$group), function(d) {
+    data.frame(lane = round(mean(abs(d$y))), lo = min(d$x), hi = max(d$x))
+  }))
+  expect_equal(length(unique(pg$lane)), 2L)
+  # No two polygons of one lane overlap (adjacent segments of a read touch).
+  for (ln in unique(pg$lane)) {
+    d = pg[pg$lane == ln, ]
+    d = d[order(d$lo), ]
+    expect_true(all(utils::tail(d$lo, -1L) >= utils::head(d$hi, -1L)))
+  }
+})
+
+test_that("the lane gap leaves room for the arrowhead (B5)", {
+  # Two non-carriers that do not overlap on the reference, 12 bp apart (n1
+  # ends at 1010, n2 starts at 1022), on the + strand. Built by hand (the
+  # locus row comes from the unmodified object, so its non-carriers need not
+  # span the locus) to reach the packing directly.
+  md = pil_md()
+  md$reads$start = md$reads$bam_pos = c(800L, 800L, 800L, 800L, 1022L)
+  md$reads$end = md$reads$bam_end = c(1200L, 1200L, 1200L, 1010L, 1200L)
+  locus = pil_locus(pil_md())
+  p = plot_insertion_locus(md, locus, show_smoothed = FALSE)
+  polys = layer_of(p, "GeomPolygon")
+  noncarrier = polys[polys$fill == "#999999", ]
+  # The arrowhead is 0.03 * 450 = 13.5 bp wide: n1 is drawn to x = 1060.5
+  # plus its arrowhead (1074), n2 from 1071.5. A 10 bp gap shares the lane and
+  # the arrowhead covers n2's start; a gap of max(10, 13.5) keeps them apart.
+  expect_equal(length(unique(round(abs(noncarrier$y)))), 2L)
+})
+
 test_that("list_insertion_loci() validates its arguments (I7)", {
   md = pil_md()
   for (bad in list(NA, "a", -1, c(1, 2))) {
