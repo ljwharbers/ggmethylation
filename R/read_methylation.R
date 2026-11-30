@@ -85,14 +85,19 @@
 #'     \item{reads}{Data.frame with one row per read and columns `read_name`,
 #'       `start`, `end`, `bam_pos` (alignment start, equal to the BAM POS
 #'       field), `bam_end` (alignment end: last reference base covered by the
-#'       CIGAR), `strand`, `is_supplementary` (logical), `sa_chrom` and
-#'       `sa_pos` (the first entry of the SA tag: chr and int, NA without
-#'       one), `clip_side` (chr: `"left"`, `"right"`, `"both"`, or NA: which
-#'       ends of the CIGAR are soft or hard clipped), `sa_side` (chr:
-#'       `"left"`, `"right"`, `"both"`, or NA: the reference flank(s) where a
-#'       supplementary partner joins this alignment), `sa_chrom_left` /
-#'       `sa_pos_left` and `sa_chrom_right` / `sa_pos_right` (the partner on
-#'       each flank, NA when that flank has none), and optionally `group`.
+#'       CIGAR), `strand`, `is_supplementary` (logical), `sa_chrom`, `sa_pos`
+#'       and `sa_end` (the first entry of the SA tag: chr, its POS and its
+#'       last reference base from the entry's CIGAR; NA without an SA tag,
+#'       `sa_end` also NA when the SA CIGAR cannot be parsed), `clip_side`
+#'       (chr: `"left"`, `"right"`, `"both"`, or NA: which ends of the CIGAR
+#'       are soft or hard clipped), `sa_side` (chr: `"left"`, `"right"`,
+#'       `"both"`, or NA: the reference flank(s) where a supplementary
+#'       partner joins this alignment), `sa_chrom_left` / `sa_pos_left` /
+#'       `sa_end_left` and `sa_chrom_right` / `sa_pos_right` /
+#'       `sa_end_right` (the partner on each flank, NA when that flank has
+#'       none), and optionally `group`. Both ends of a partner are kept
+#'       because a VCF breakend's mate piece may start or end at the mate
+#'       position (see the BND overlay of [plot_methylation()]).
 #'       `start` and `end` are clipped to the queried region; `bam_pos` and
 #'       `bam_end` keep the full alignment span, which may extend beyond it.
 #'       `clip_side` is not where a partner is: adapter and quality trimming
@@ -454,9 +459,10 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   sa = .sa_columns(bam_data$cigar, reads$strand, bam_data$tag[["SA"]])
   reads$sa_chrom  = sa$sa_chrom
   reads$sa_pos    = sa$sa_pos
+  reads$sa_end    = sa$sa_end
   reads$clip_side = detect_clip_side(bam_data$cigar)
-  sa_flanks = c("sa_side", "sa_chrom_left", "sa_pos_left",
-                "sa_chrom_right", "sa_pos_right")
+  sa_flanks = c("sa_side", "sa_chrom_left", "sa_pos_left", "sa_end_left",
+                "sa_chrom_right", "sa_pos_right", "sa_end_right")
   reads[sa_flanks] = sa[sa_flanks]
 
   # When a primary and its supplementary alignment(s) both fall in the region
@@ -643,12 +649,15 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
     is_supplementary = logical(0L),
     sa_chrom         = character(0L),
     sa_pos           = integer(0L),
+    sa_end           = integer(0L),
     clip_side        = character(0L),
     sa_side          = character(0L),
     sa_chrom_left    = character(0L),
     sa_pos_left      = integer(0L),
+    sa_end_left      = integer(0L),
     sa_chrom_right   = character(0L),
     sa_pos_right     = integer(0L),
+    sa_end_right     = integer(0L),
     stringsAsFactors = FALSE
   )
 }

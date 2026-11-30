@@ -385,8 +385,22 @@ detect_clip_side = function(cigar) {
   list(start = start, end = start + aln - 1L, qlen = qlen)
 }
 
+# Last reference base of alignments starting at `pos` with CIGAR `cigar`
+# (vectorised): `pos + cigar_ref_width(cigar) - 1`, NA for a malformed CIGAR or
+# one that covers no reference base.
+.cigar_ref_end = function(pos, cigar) {
+  valid = !is.na(cigar) & grepl("^([0-9]+[MIDNSHP=X])+$", cigar)
+  width = integer(length(cigar))
+  width[valid] = cigar_ref_width(cigar[valid])
+  ok = valid & width > 0L & !is.na(pos)
+  end = rep(NA_integer_, length(cigar))
+  end[ok] = as.integer(pos[ok]) + width[ok] - 1L
+  end
+}
+
 # The reference flank ("left" / "right") of this alignment where each SA entry
-# joins it. Returns one row per parseable SA entry: `rname`, `pos`, `side` (NA
+# joins it. Returns one row per parseable SA entry: `rname`, `pos`, `end` (the
+# entry's last reference base, NA for an unparseable SA CIGAR), `side` (NA
 # when it cannot be told) and `gap`, the distance in read space between this
 # alignment's end and the partner (Inf when unknown); per flank the entry with
 # the smallest gap is the one adjacent to the junction.
@@ -406,6 +420,7 @@ detect_clip_side = function(cigar) {
   out = data.frame(
     rname = entries$rname,
     pos   = entries$pos,
+    end   = .cigar_ref_end(entries$pos, entries$cigar),
     side  = rep(NA_character_, n),
     gap   = rep(Inf, n),
     stringsAsFactors = FALSE
@@ -443,21 +458,26 @@ detect_clip_side = function(cigar) {
 }
 
 # The supplementary-alignment columns of `$reads`, one row per alignment:
-# `sa_chrom` / `sa_pos` (the first SA entry, whatever its side), `sa_side`
-# ("left", "right", "both" or NA: the flanks where a partner joins) and the
-# partner on each flank, `sa_chrom_left` / `sa_pos_left` and `sa_chrom_right` /
-# `sa_pos_right` (the entry nearest in read space, else the first one on that
-# flank). `sa_tags` is the SA tag per alignment (NA when absent), or NULL.
+# `sa_chrom` / `sa_pos` / `sa_end` (the first SA entry, whatever its side:
+# chromosome, POS and last reference base), `sa_side` ("left", "right",
+# "both" or NA: the flanks where a partner joins) and the partner on each
+# flank, `sa_chrom_left` / `sa_pos_left` / `sa_end_left` and `sa_chrom_right` /
+# `sa_pos_right` / `sa_end_right` (the entry nearest in read space, else the
+# first one on that flank). An `sa_end*` is NA when the SA entry's CIGAR cannot
+# be parsed. `sa_tags` is the SA tag per alignment (NA when absent), or NULL.
 .sa_columns = function(cigar, strand, sa_tags) {
   n = length(cigar)
   out = data.frame(
     sa_chrom       = rep(NA_character_, n),
     sa_pos         = rep(NA_integer_, n),
+    sa_end         = rep(NA_integer_, n),
     sa_side        = rep(NA_character_, n),
     sa_chrom_left  = rep(NA_character_, n),
     sa_pos_left    = rep(NA_integer_, n),
+    sa_end_left    = rep(NA_integer_, n),
     sa_chrom_right = rep(NA_character_, n),
     sa_pos_right   = rep(NA_integer_, n),
+    sa_end_right   = rep(NA_integer_, n),
     stringsAsFactors = FALSE
   )
   if (is.null(sa_tags) || n == 0L) return(out)
@@ -467,12 +487,14 @@ detect_clip_side = function(cigar) {
     if (nrow(sided) == 0L) next
     out$sa_chrom[i] = sided$rname[1L]
     out$sa_pos[i]   = sided$pos[1L]
+    out$sa_end[i]   = sided$end[1L]
     for (side in c("left", "right")) {
       rows = which(sided$side %in% side)
       if (length(rows) == 0L) next
       b = rows[which.min(sided$gap[rows])]  # ties (all Inf): the first
       out[[paste0("sa_chrom_", side)]][i] = sided$rname[b]
       out[[paste0("sa_pos_", side)]][i]   = sided$pos[b]
+      out[[paste0("sa_end_", side)]][i]   = sided$end[b]
     }
   }
 
@@ -489,8 +511,10 @@ detect_clip_side = function(cigar) {
 # read_methylation() already have them; for hand-built objects and ones saved
 # by ggmethylation < 0.6.0 they are back-filled silently with the old sides:
 # the clipped end(s) (`clip_side`), or the arrowhead end when `clip_side` is NA
-# or absent, each with partner `sa_chrom` / `sa_pos`. Idempotent; `reads`
-# without `sa_chrom` or `sa_side` is returned unchanged (no markers).
+# or absent, each with partner `sa_chrom` / `sa_pos` (and `sa_end` into
+# `sa_end_left` / `sa_end_right`, only when `sa_end` is there: objects without
+# it keep matching BNDs by POS alone). Idempotent; `reads` without `sa_chrom`
+# or `sa_side` is returned unchanged (no markers).
 .with_sa_sides = function(reads) {
   if (!("sa_side" %in% names(reads))) {
     if (!("sa_chrom" %in% names(reads))) return(reads)
@@ -512,6 +536,10 @@ detect_clip_side = function(cigar) {
     }
     if (!(pos_col %in% names(reads))) {
       reads[[pos_col]] = ifelse(on_side, as.integer(pos), NA_integer_)
+    }
+    end_col = paste0("sa_end_", side)
+    if ("sa_end" %in% names(reads) && !(end_col %in% names(reads))) {
+      reads[[end_col]] = ifelse(on_side, as.integer(reads$sa_end), NA_integer_)
     }
   }
   reads
