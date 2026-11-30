@@ -97,6 +97,26 @@ the VCF overlay is fast enough for a few hundred variants.
   labelled "BND" instead of "⋈ NA:NA".
 - The SNV overlay skips reads whose stored sequence or CIGAR is `NA` (was an
   error).
+- Supplementary-alignment (SA) markers are drawn only on the flank where the
+  partner joins the read. The side used to come from `clip_side`, which is
+  `"both"` for most long reads (adapter and quality trimming), so reads with
+  one partner got a marker on both ends; and only the first SA entry was
+  used, so a read spanning two breakpoints showed one partner on both ends.
+  `read_methylation()` now places the alignment and each SA entry on the
+  read as sequenced (counting hard clips; the one clipped end decides when
+  only one is clipped) and adds the `$reads` columns `sa_side` (`"left"`,
+  `"right"`, `"both"` or `NA`) and `sa_chrom_left` / `sa_pos_left` /
+  `sa_chrom_right` / `sa_pos_right` (the partner on each flank). Each flank's
+  marker is filled by its own partner, and with `variants` gets a border when
+  that partner matches a breakend (`match_sa_to_vcf_bnd()` adds
+  `vcf_validated_left` / `vcf_validated_right`; `vcf_validated` is `TRUE`
+  when either flank or the first SA entry matches). `sa_chrom` / `sa_pos`
+  still hold the first SA entry and `clip_side` still reports raw clipping.
+  An alignment with no clipped end (or an SA entry overlapping it in the
+  read) has no side and no marker. Lane packing keeps its wider gap only
+  next to a marker, so trimmed reads without a partner pack as closely as
+  other reads. Objects without `sa_side` (built by hand or by an older
+  version) are marked at their clipped ends as before, without a warning.
 
 ## Performance
 
