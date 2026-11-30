@@ -57,3 +57,49 @@ jobs:
           export GGMETHYLATION_TEST_BAM="$GITHUB_WORKSPACE/inst/extdata/synthetic.bam"
           export GGMETHYLATION_TEST_REGION="chr1:1000-7000"
           Rscript tools/run_integration_tests.R
+
+  docs:
+    name: Docs current (man/, NAMESPACE)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read RoxygenNote from DESCRIPTION
+        id: roxygen
+        run: |
+          version=$(sed -n 's/^RoxygenNote:[[:space:]]*//p' DESCRIPTION | tr -d '[:space:]')
+          if [ -z "$version" ]; then
+            echo "::error file=DESCRIPTION::No RoxygenNote field in DESCRIPTION."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          dependencies: '"hard"'
+          extra-packages: roxygen2@${{ steps.roxygen.outputs.version }}
+
+      - name: Regenerate man/ and NAMESPACE
+        run: Rscript -e 'roxygen2::roxygenise()'
+
+      - name: Fail if man/ or NAMESPACE changed
+        env:
+          ROXYGEN_VERSION: ${{ steps.roxygen.outputs.version }}
+        run: |
+          changes=$(git status --porcelain -- man NAMESPACE)
+          if [ -n "$changes" ]; then
+            echo "::error title=man/ or NAMESPACE out of date::Run devtools::document() with roxygen2 $ROXYGEN_VERSION and commit man/ and NAMESPACE."
+            echo "Files that differ from the roxygen comments:"
+            echo "$changes"
+            git add -N man NAMESPACE
+            git --no-pager diff -- man NAMESPACE
+            exit 1
+          fi
+          echo "man/ and NAMESPACE are current (roxygen2 $ROXYGEN_VERSION)."
