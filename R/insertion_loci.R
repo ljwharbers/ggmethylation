@@ -257,21 +257,31 @@ list_insertion_loci = function(data, tol_pos = 10L, tol_len = 0.20,
 
 # Split `idx` (indices into `len`) by length: sorted ascending, an insertion
 # starts a new group when its fractional difference to the running median of
-# the current group exceeds `tol`.
+# the current group exceeds `tol`. The lengths are sorted, so the running
+# median is the middle element (or the mean of the two middle elements) of the
+# current group: linear time instead of one median() per insertion.
 .split_by_length = function(len, idx, tol) {
   idx = idx[order(len[idx])]
-  groups = list()
-  current = idx[1L]
-  for (i in idx[-1L]) {
-    med = stats::median(len[current])
-    if (abs(len[i] - med) / med > tol) {
-      groups = c(groups, list(current))
-      current = i
+  v = len[idx]
+  n = length(idx)
+  group = integer(n)
+  g = 1L
+  s = 1L                   # first element of the current group
+  group[1L] = g
+  for (i in seq_len(n)[-1L]) {
+    k = i - s              # current group is v[s:(i - 1)], k elements
+    med = if (k %% 2L == 1L) {
+      v[s + (k - 1L) %/% 2L]
     } else {
-      current = c(current, i)
+      mean(v[s + k %/% 2L - 1L:0])
     }
+    if (abs(v[i] - med) / med > tol) {
+      g = g + 1L
+      s = i
+    }
+    group[i] = g
   }
-  c(groups, list(current))
+  unname(split(idx, group))
 }
 
 # Inserted-base calls belonging to a locus: the carrier reads' calls anchored

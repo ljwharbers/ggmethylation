@@ -370,6 +370,37 @@ test_that("a read clipped to the region edge can still be a non-carrier", {
   expect_equal(loci$noncarriers[[1L]], "n1")
 })
 
+test_that(".split_by_length() gives the same groups as the quadratic version (B4)", {
+  # The implementation before 0.7.0, which recomputed the median every step.
+  old_split = function(len, idx, tol) {
+    idx = idx[order(len[idx])]
+    groups = list()
+    current = idx[1L]
+    for (i in idx[-1L]) {
+      med = stats::median(len[current])
+      if (abs(len[i] - med) / med > tol) {
+        groups = c(groups, list(current))
+        current = i
+      } else {
+        current = c(current, i)
+      }
+    }
+    c(groups, list(current))
+  }
+  set.seed(42)
+  for (rep in 1:200) {
+    n   = sample(1:60, 1L)
+    len = sample(c(1:5, 20:30, 100:130, 300L), n, replace = TRUE)
+    idx = sample(seq_len(n), sample(seq_len(n), 1L))
+    tol = sample(c(0, 0.05, 0.2, 0.5, 2), 1L)
+    expect_identical(.split_by_length(len, idx, tol), old_split(len, idx, tol))
+  }
+  # Non-integer lengths (even group sizes average two middle values).
+  len = c(10, 10.5, 11, 12.5, 13, 20, 21.5)
+  expect_identical(.split_by_length(len, 7:1, 0.1), old_split(len, 7:1, 0.1))
+  expect_identical(.split_by_length(5L, 1L, 0.2), list(1L))
+})
+
 test_that("non-carriers are found when $reads has no bam_pos (B2)", {
   # Hand-built objects may lack bam_pos/bam_end; `start`/`end` are used then.
   reads = make_reads(c("c1", "c2", "n1"), 1L, 300L)
