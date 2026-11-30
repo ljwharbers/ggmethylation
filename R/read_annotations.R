@@ -159,13 +159,56 @@
 # tests can mock it.
 .has_annotationdbi = function() requireNamespace("AnnotationDbi", quietly = TRUE)
 
+# Internal helper: gene names for the transcripts `tx_name` of a GFF3 import.
+# A transcript is the feature (mRNA, transcript, lnc_RNA, ...) that exons
+# point to with `Parent`; makeTxDbFromGRanges() names it by its `Name`, or its
+# `ID` when it has none. Its gene is its own `Parent`, named by that feature's
+# `Name` (Ensembl) or `gene` (RefSeq) attribute, falling back to the gene's
+# ID; a transcript without a parent keeps its own `gene` attribute or name.
+.gff3_gene_names = function(tx_name, gr) {
+  meta = GenomicRanges::mcols(gr)
+  attr_col = function(col) {
+    if (is.null(meta[[col]])) rep(NA_character_, length(gr)) else as.character(meta[[col]])
+  }
+  ids     = attr_col("ID")
+  nm      = attr_col("Name")
+  gene    = attr_col("gene")
+  # First Parent of each row (vectorised: GFF3 files have millions of rows)
+  n_par   = lengths(gr$Parent)
+  parent1 = rep(NA_character_, length(gr))
+  parent1[n_par > 0L] = as.character(unlist(gr$Parent, use.names = FALSE))[
+    (cumsum(n_par) - n_par + 1L)[n_par > 0L]
+  ]
+
+  # Transcript rows: features that are the parent of an exon
+  is_tx = !is.na(ids) & ids %in% parent1[gr$type == "exon"]
+  tx_rows = which(is_tx)
+  idx = tx_rows[match(tx_name, nm[tx_rows])]
+  by_id = tx_rows[match(tx_name, ids[tx_rows])]
+  idx[is.na(idx)] = by_id[is.na(idx)]
+
+  gene_row  = match(parent1[idx], ids)
+  gene_name = nm[gene_row]
+  gene_name[is.na(gene_name)] = gene[gene_row][is.na(gene_name)]
+  gene_name[is.na(gene_name)] = ids[gene_row][is.na(gene_name)]
+  gene_name[is.na(gene_name)] = gene[idx][is.na(gene_name)]
+  gene_name[is.na(gene_name)] = tx_name[is.na(gene_name)]
+  gene_name
+}
+
 # Internal helper: resolve gene names for transcripts.
-# Uses GTF gene_name attribute when available, falls back to AnnotationDbi lookup,
-# then to tx_name.
+# A GTF gives its gene_name attribute (falling back to gene_id), a GFF3 the
+# name of the parent gene feature (.gff3_gene_names()), and a TxDb its gene
+# IDs (through AnnotationDbi, when installed); otherwise the transcript name.
 .resolve_gene_names = function(txs, txdb, gtf_granges = NULL) {
   if (!is.null(gtf_granges)) {
     tx_name = as.character(txs$tx_name)
-    if (is.null(gtf_granges$transcript_id)) return(tx_name)
+    if (is.null(gtf_granges$transcript_id)) {
+      if (!is.null(gtf_granges$ID) && !is.null(gtf_granges$Parent)) {
+        return(.gff3_gene_names(tx_name, gtf_granges))
+      }
+      return(tx_name)
+    }
     # Match on transcript_id: in the transcript rows, or, for GTFs without
     # them (e.g. UCSC Table Browser exports: exon/CDS rows only), in any row
     # carrying a transcript_id (the first one per transcript).
@@ -206,29 +249,11 @@
 
   if (!is.null(gene_map) && "GENEID" %in% names(gene_map) &&
       any(!is.na(gene_map$GENEID))) {
+    # A TxDb has no SYMBOL column, so these are gene IDs (e.g. Entrez IDs
+    # for the UCSC knownGene TxDb packages)
     idx = match(as.character(txs$tx_name), gene_map$TXNAME)
     mapped_gene = gene_map$GENEID[idx]
-    candidate = ifelse(is.na(mapped_gene), as.character(txs$tx_name), mapped_gene)
-
-    # If results look like Entrez IDs (all non-NA values are numeric), try mapIds for SYMBOL
-    non_na = candidate[!is.na(mapped_gene)]
-    if (length(non_na) > 0L && all(grepl("^[0-9]+$", non_na))) {
-      symbol_map = tryCatch(
-        AnnotationDbi::mapIds(
-          txdb,
-          keys    = as.character(txs$tx_name),
-          keytype = "TXNAME",
-          column  = "SYMBOL"
-        ),
-        error = function(e) NULL
-      )
-      if (!is.null(symbol_map) && any(!is.na(symbol_map))) {
-        sym_idx = match(as.character(txs$tx_name), names(symbol_map))
-        sym_vals = symbol_map[sym_idx]
-        candidate = ifelse(is.na(sym_vals) | sym_vals == "", candidate, sym_vals)
-      }
-    }
-    gene_name_vec = candidate
+    gene_name_vec = ifelse(is.na(mapped_gene), as.character(txs$tx_name), mapped_gene)
   }
 
   gene_name_vec
@@ -305,7 +330,15 @@ clear_annotation_cache = function() {
 #' Extracts transcript and exon models overlapping a given genomic region from
 #' a UCSC genome shorthand, a local GTF/GFF file, or a pre-built `TxDb` object.
 #' The result is used as the `annotations` argument to [plot_methylation()] to
-#' add a gene track with canonical gene symbols.
+#' add a gene track.
+#'
+#' Genes are labelled by the names the source carries: a GTF (and so the
+#' `genome` shorthand) gives its `gene_name` attribute (falling back to
+#' `gene_id`); a GFF3 gives the `Name` (Ensembl) or `gene` (RefSeq) attribute
+#' of each transcript's parent gene (falling back to the gene's `ID`); a
+#' `TxDb` gives its gene IDs (e.g. Entrez IDs for the UCSC `knownGene`
+#' packages), because a `TxDb` holds no gene symbols. Use a GTF or GFF3 when
+#' the track should show gene symbols.
 #'
 #' The recommended approach is to use the `genome` shorthand (`"hg38"` or
 #' `"chm13"`), which automatically downloads the UCSC ncbiRefSeq GTF on first
@@ -337,9 +370,9 @@ clear_annotation_cache = function() {
 #'   `gene_annotations` object is returned.
 #' @param collapse_transcripts Logical. When `TRUE` (default), only one
 #'   canonical transcript per gene is retained (longest CDS, or longest span
-#'   if no CDS data are available). For a `txdb`, genes are identified
-#'   through `AnnotationDbi` (Suggests); without it every transcript is
-#'   named, and kept, as its own gene.
+#'   if no CDS data are available). For a `txdb`, genes are identified by
+#'   their gene ID through `AnnotationDbi` (Suggests); without it every
+#'   transcript is named, and kept, as its own gene.
 #'
 #' @return A `gene_annotations` S3 object (a list) with elements:
 #'   \describe{
@@ -390,7 +423,7 @@ clear_annotation_cache = function() {
 #' # Change the cache directory (e.g. to scratch on HPC)
 #' options(ggmethylation.cache_dir = "/scratch/myproject/gtf_cache")
 #'
-#' # From a pre-built TxDb package
+#' # From a pre-built TxDb package (genes are labelled with Entrez IDs)
 #' library(TxDb.Hsapiens.UCSC.hg38.knownGene)
 #' ann = read_annotations(txdb = TxDb.Hsapiens.UCSC.hg38.knownGene,
 #'                        region = "chr1:1000000-2000000")
