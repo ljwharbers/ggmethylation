@@ -654,11 +654,26 @@ build_read_panel = function(data,
     sites_plot$.y0 = sites_plot$lane - half_height + (k - 1L) * strip
     sites_plot$.y1 = sites_plot$.y0 + strip
   }
-  if (!is.null(call_threshold) && nrow(sites_plot) > 0L) {
-    sites_plot$.call = .classify_calls(sites_plot$mod_prob,
-                                        call_threshold, call_ambiguous)
+  if (!is.null(call_threshold)) {
+    # Binary also for a panel without sites, so a multi-sample figure never
+    # mixes a "Call" legend with a probability colour bar.
+    sites_plot$.call = as.character(.classify_calls(sites_plot$mod_prob,
+                                                    call_threshold, call_ambiguous))
+    # Fixed classes (no ambiguous one without a band, as in .classify_calls()),
+    # each with a key in every panel: a zero-length segment on an existing
+    # site for each class absent here, so the legends of all samples are
+    # identical and patchwork merges them.
+    classes = c("unmethylated", "methylated",
+                if (!is.null(call_ambiguous) && call_ambiguous > 0) "ambiguous")
     vals = c(unmethylated = colour_low, methylated = colour_high,
-              ambiguous = colour_ambiguous)
+             ambiguous = colour_ambiguous)[classes]
+    missing = setdiff(classes, sites_plot$.call)
+    if (nrow(sites_plot) > 0L && length(missing) > 0L) {
+      extra = sites_plot[rep(1L, length(missing)), , drop = FALSE]
+      extra$.call = missing
+      extra$.y1 = extra$.y0
+      sites_plot = rbind(sites_plot, extra)
+    }
     return(
       p +
         ggplot2::geom_segment(
@@ -671,8 +686,7 @@ build_read_panel = function(data,
           linewidth = line_width
         ) +
         ggplot2::scale_colour_manual(
-          values = vals, name = "Call",
-          breaks = c("unmethylated", "methylated", "ambiguous")
+          values = vals, name = "Call", limits = classes, breaks = classes
         )
     )
   }

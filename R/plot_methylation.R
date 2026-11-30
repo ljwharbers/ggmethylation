@@ -201,7 +201,9 @@
 #'   **binary calls**: sites with probability at or above the threshold are
 #'   methylated, the rest unmethylated (or ambiguous, see `call_ambiguous`),
 #'   coloured with a discrete scale. The same split drives the read panel and
-#'   every aggregate, so the two always agree.
+#'   every aggregate, so the two always agree. The "Call" legend always lists
+#'   every class (ambiguous only when `call_ambiguous` is above 0), also for a
+#'   sample without sites, so every sample's read panel shares one legend.
 #'
 #'   Binary calls change what every aggregate reports: the smooth panel, the
 #'   delta panel (`show_delta`) and the per-read `mean_mod_prob` used for
