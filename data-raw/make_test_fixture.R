@@ -123,7 +123,9 @@ vcf = c(
   '##INFO=<ID=SVLEN,Number=1,Type=Integer,Description="Len">',
   "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO",
   "chr1\t3000\tsnv1\tA\tG\t50\tPASS\t.",
-  sprintf("chr1\t3899\tdel1\t%s\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=4050;SVLEN=-150", ref[3899]),
+  # The reads delete 3900-4049; POS is the padding base before it, END its
+  # last base
+  sprintf("chr1\t3899\tdel1\t%s\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=4049;SVLEN=-150", ref[3899]),
   sprintf("chr1\t6000\tbnd1\t%s\t%s[chr7:5000[\t50\tPASS\tSVTYPE=BND", ref[6000], ref[6000])
 )
 writeLines(vcf, file.path(out, "vars.vcf"))

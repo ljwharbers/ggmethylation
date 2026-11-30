@@ -20,11 +20,29 @@ test_that("read_variants returns the fixture variants exactly", {
     ref        = c("A", "A", "A"),
     alt        = c("G", "<DEL>", "A[chr7:5000["),
     type       = c("SNV", "DEL", "BND"),
-    end        = c(3000L, 4050L, 6000L),
+    end        = c(3000L, 4049L, 6000L),  # <DEL> of 3900-4049 after padding base 3899
     mate_chrom = c(NA, NA, "chr7"),
     mate_pos   = c(NA, NA, 5000L),
     stringsAsFactors = FALSE
   ))
+})
+
+test_that("the fixture <DEL> bar covers exactly the bases the reads delete", {
+  skip_if_not_installed("VariantAnnotation")
+  md = read_methylation(fixture_bam(), "chr1:1000-7000")
+  dels = md$cigar_features[md$cigar_features$type == "D" &
+                             md$cigar_features$length >= 100L, ]
+  expect_identical(unique(dels$ref_start), 3900L)
+  expect_identical(unique(dels$ref_end), 4049L)
+
+  v  = read_variants(fixture_vcf(), "chr1:1000-7000")$variants
+  sv = v[v$type == "DEL", ]
+  reads = md$reads[md$reads$read_name %in% dels$read_name, ]
+  reads$lane = seq_len(nrow(reads))
+  layers = ggmethylation:::build_sv_layer(reads, sv, 1000L, 7000L)
+  seg = layers[[1L]]$data
+  expect_identical(unique(seg$seg_left), 3900L)
+  expect_identical(unique(seg$seg_right), 4049L)
 })
 
 test_that("read_variants validates bnd_match_tol", {
