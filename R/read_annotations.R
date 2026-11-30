@@ -209,7 +209,9 @@
     idx[is.na(idx)] = hit[is.na(idx)]
   }
 
-  gene_row  = match(parent1[idx], ids)
+  # A transcript without a Parent has no gene row: NA must not match a row
+  # that happens to have no ID.
+  gene_row  = match(parent1[idx], ids, incomparables = NA)
   gene_name = rep(NA_character_, length(tx_name))
   for (cand in list(nm[gene_row], gene[gene_row], gene_nm[gene_row],
                     gene[idx], gene_nm[idx], ids[gene_row], tx_name)) {

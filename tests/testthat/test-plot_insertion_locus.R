@@ -454,7 +454,8 @@ test_that("the lane gap leaves room for the arrowhead (B5)", {
   noncarrier = polys[polys$fill == "#999999", ]
   # The arrowhead is 0.03 * 450 = 13.5 bp wide: n1 is drawn to x = 1060.5
   # plus its arrowhead (1074), n2 from 1071.5. A 10 bp gap shares the lane and
-  # the arrowhead covers n2's start; a gap of max(10, 13.5) keeps them apart.
+  # the arrowhead covers n2's start; a gap of two arrowheads, max(10, 27), keeps them apart (two
+  # arrowheads can face each other).
   expect_equal(length(unique(round(abs(noncarrier$y)))), 2L)
 })
 

@@ -199,7 +199,9 @@ plot_insertion_locus = function(data, locus,
                start = floor(unname(ifelse(has, ext_lo[rd$read_name], sep1))),
                end   = ceiling(unname(ifelse(has, ext_hi[rd$read_name], sep1))))
   }
-  lane_gap = ceiling(max(10, arrow_w))
+  # Two arrowheads can face each other in one gap (a "+" read and the "-"
+  # read after it), as in .packing_gaps() for the main plot.
+  lane_gap = ceiling(max(10, 2 * arrow_w))
   is_carrier = reads_packed$carrier_status == "carrier"
   reads_packed$lane[is_carrier] = pack_reads(extent(reads_packed[is_carrier, ]),
                                              gap = lane_gap)

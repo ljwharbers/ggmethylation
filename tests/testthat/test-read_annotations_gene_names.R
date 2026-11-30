@@ -131,3 +131,17 @@ test_that("an unknown chromosome warns with the annotation's sequences", {
     "sequences \\(chr1, chr2, .*, chr10, \\.\\.\\. \\(12 total\\)\\)"
   )
 })
+
+test_that("a GFF3 transcript without a Parent keeps its own name", {
+  # The exon row has no ID but a Name: an NA parent must not match it.
+  gr = GenomicRanges::GRanges(
+    "chr1", IRanges::IRanges(c(100, 100, 100, 100), c(900, 900, 400, 400)),
+    type = c("gene", "mRNA", "mRNA", "exon")
+  )
+  gr$ID = c("gene1", "tx1", "orphan", NA)
+  gr$Name = c("GENE1", "tx1", "orphan", "exon-name")
+  gr$Parent = IRanges::CharacterList("gene1" = character(0), "gene1", character(0),
+                                     c("tx1", "orphan"))
+  names(gr$Parent) = NULL
+  expect_equal(.gff3_gene_names(c("tx1", "orphan"), gr), c("GENE1", "orphan"))
+})
