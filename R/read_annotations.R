@@ -8,6 +8,12 @@
   chm13 = "https://hgdownload.soe.ucsc.edu/goldenPath/hs1/bigZips/genes/hs1.ncbiRefSeq.gtf.gz"
 )
 
+# Internal helper: download `url` to `destfile`; returns download.file()'s
+# status (0 on success). A function so that tests can mock it.
+.download_file = function(url, destfile) {
+  utils::download.file(url, destfile = destfile, mode = "wb", quiet = FALSE)
+}
+
 # Internal helper: resolve local path for a genome GTF, downloading and caching if needed.
 # Returns the path to the (possibly gzipped) GTF file.
 .fetch_genome_gtf = function(genome) {
@@ -37,8 +43,17 @@
       "  -> ", dest, "\n",
       "  (Set options(ggmethylation.cache_dir = '/your/path') to change location.)"
     )
-    tryCatch(
-      utils::download.file(url, destfile = dest, mode = "wb", quiet = FALSE),
+    # Download to a partial file and move it into place only when complete,
+    # so an interrupted or timed-out download is never taken for the cache.
+    # The default 60 s timeout is too short for a 50-150 MB file.
+    part = paste0(dest, ".part")
+    old_opts = options(timeout = max(3600, getOption("timeout", 60)))
+    on.exit({
+      options(old_opts)
+      if (file.exists(part)) unlink(part)
+    }, add = TRUE)
+    status = tryCatch(
+      .download_file(url, part),
       error = function(e) {
         stop(
           "Failed to download GTF for genome '", genome, "':\n  ", conditionMessage(e),
@@ -47,6 +62,14 @@
         )
       }
     )
+    if (!identical(as.integer(status), 0L) || !file.exists(part) ||
+        !file.rename(part, dest)) {
+      stop(
+        "Failed to download GTF for genome '", genome, "' to '", dest, "'.",
+        "\nCheck your internet connection or supply a local `gtf` path instead.",
+        call. = FALSE
+      )
+    }
   } else {
     message("Using cached GTF for '", genome, "': ", dest)
   }
