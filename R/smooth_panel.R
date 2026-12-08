@@ -123,6 +123,12 @@
   p
 }
 
+# The smooth panels' summary: `opts$smooth_method` ("loess" or "bin"), with
+# "loess" when unset (internal callers that predate the binned profile).
+.smooth_method = function(opts) {
+  if (is.null(opts$smooth_method)) "loess" else opts$smooth_method
+}
+
 # Modification codes in display order: the object's `mod_code` order,
 # restricted to codes that actually occur in `sites` (plus any stray codes).
 .present_codes = function(mod_code, sites) {
@@ -157,7 +163,10 @@
   }
   smoothed = smooth_methylation(sites_agg, group_col = "group",
                                 mod_code_col = if (multi_code) "mod_code",
-                                span = opts$smooth_span)
+                                span = opts$smooth_span,
+                                method = .smooth_method(opts),
+                                bin_width = opts$bin_width,
+                                range = c(region_start, region_end))
   smoothed = .apply_deletion_breaks(smoothed, data$cigar_features, reads, "group",
                                     opts$min_indel_size, opts$show_cigar)
 
@@ -205,7 +214,10 @@
 
     sm = smooth_methylation(sites, group_col = "smooth_key",
                             mod_code_col = if (multi_code) "mod_code",
-                            span = opts$smooth_span)
+                            span = opts$smooth_span,
+                            method = .smooth_method(opts),
+                            bin_width = opts$bin_width,
+                            range = c(region_start, region_end))
     sm = .apply_deletion_breaks(sm, s$cigar_features, reads, "smooth_key",
                                 opts$min_indel_size, opts$show_cigar)
     sm$sample = rep(nm, nrow(sm))
@@ -265,7 +277,10 @@
     ))
     return(NULL)
   }
-  delta_df = .compute_group_delta(sites_agg, "group", span = opts$smooth_span)
+  delta_df = .compute_group_delta(sites_agg, "group", span = opts$smooth_span,
+                                  method = .smooth_method(opts),
+                                  bin_width = opts$bin_width,
+                                  range = c(region_start, region_end))
   if (is.null(delta_df)) return(NULL)
   # Read the group names off the attribute *now*: breaking the line on
   # deletions rebuilds delta_df, which drops attributes.

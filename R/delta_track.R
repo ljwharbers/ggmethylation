@@ -1,6 +1,10 @@
 # Compute a signed methylation difference between exactly two groups over a
-# shared position grid. Returns NULL (with a message) when != 2 groups.
-.compute_group_delta = function(sites, group_col, span = NULL, n_grid = 200L) {
+# shared position grid. Returns NULL (with a message) when != 2 groups. With
+# `method = "bin"` the grid is the bin centres over `range` (the plotted
+# region; all sites when NULL), every group has every bin, and the delta is the
+# difference of the two groups' bin means, NA where either bin is empty.
+.compute_group_delta = function(sites, group_col, span = NULL, n_grid = 200L,
+                                method = "loess", bin_width = 20L, range = NULL) {
   groups = unique(sites[[group_col]])
   groups = sort(groups[!is.na(groups)])
   if (length(groups) != 2L) {
@@ -8,10 +12,15 @@
     return(NULL)
   }
 
-  all_pos = sites$position[!is.na(sites$position)]
-  grid = seq(min(all_pos), max(all_pos), length.out = n_grid)
-
-  smoothed = smooth_methylation(sites, group_col = group_col, span = span, grid = grid)
+  if (method == "bin") {
+    smoothed = smooth_methylation(sites, group_col = group_col, method = "bin",
+                                  bin_width = bin_width, range = range)
+    grid = smoothed$position[smoothed[[group_col]] == groups[1L]]
+  } else {
+    all_pos = sites$position[!is.na(sites$position)]
+    grid = seq(min(all_pos), max(all_pos), length.out = n_grid)
+    smoothed = smooth_methylation(sites, group_col = group_col, span = span, grid = grid)
+  }
   v1 = smoothed$mean_prob[smoothed[[group_col]] == groups[1L]]
   v2 = smoothed$mean_prob[smoothed[[group_col]] == groups[2L]]
   delta = v2 - v1

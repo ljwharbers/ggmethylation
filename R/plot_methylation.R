@@ -78,9 +78,11 @@
 #' Creates a ggplot2 visualisation of read-level base modification data,
 #' returned as a [patchwork::patchwork] composite: an optional gene track, one
 #' read panel per sample (reads as bars with a coloured mark per modification
-#' site), a panel with the loess-smoothed mean modification probability (one
-#' line per group when the data is grouped, otherwise one overall line), and an
-#' optional delta panel (`show_delta`). Setting `call_threshold` switches to
+#' site), a panel with the loess-smoothed (or, with `smooth_method = "bin"`,
+#' binned) mean modification probability (one line per group when the data is
+#' grouped, otherwise one overall line), and an optional delta panel
+#' (`show_delta`). Regions from other tools can be shaded across all panels
+#' with `highlight`. Setting `call_threshold` switches to
 #' binary calls: sites are coloured methylated/unmethylated and the smooth
 #' panel plots the fraction of methylated calls instead of the mean probability.
 #'
@@ -135,7 +137,29 @@
 #'   the smooth panel. When `NULL` (default), an adaptive span is computed per
 #'   group as `max(0.15, min(0.75, 15 / n_unique_sites))`, targeting ~15 data
 #'   points per local fit regardless of region size or CpG density. Pass an
-#'   explicit value (e.g. `0.3`) to use a fixed span.
+#'   explicit value (e.g. `0.3`) to use a fixed span. Ignored with
+#'   `smooth_method = "bin"`.
+#' @param smooth_method `"loess"` (default) or `"bin"`: how the smooth panel
+#'   (and the delta panel) summarises the sites. `"loess"` fits a loess curve
+#'   to the per-position means (see `smooth_span`); its span is at least 0.15,
+#'   i.e. ~15% of the region, too wide for nucleosome-scale signal such as
+#'   Fiber-seq m6A. `"bin"` cuts the region into fixed bins of `bin_width`
+#'   bases, anchored at the region start (bin `k` covers
+#'   `start + k * bin_width` .. `start + (k + 1) * bin_width - 1`; the last bin
+#'   is shorter when the region width is not a multiple), shared by every
+#'   group, modification code and sample. Each bin reports the mean of the
+#'   modification probability over all calls of a group (and code) in it,
+#'   reads and positions pooled (with `call_threshold`, the fraction of
+#'   methylated calls; with implicit-zero calls, e.g. m6A from an MM `.` flag,
+#'   the rate per canonical base), drawn as a line through the bin centres.
+#'   The ribbon (`show_ci`) is the mean +/- 1.96 standard errors
+#'   (`sd / sqrt(n)` over the bin's calls), `NA` for a bin with a single call.
+#'   It treats calls as independent, which calls on one read are not, so it is
+#'   a lower bound on the uncertainty. A bin without calls is left empty, so
+#'   the line breaks there instead of bridging the gap; choose a `bin_width`
+#'   that gives most bins a few calls (e.g. 100 or more for CpG 5mC).
+#' @param bin_width A whole number >= 1: the bin width in bases for
+#'   `smooth_method = "bin"` (default `20`). Ignored with `"loess"`.
 #' @param panel_heights Numeric vector giving relative heights of the panels,
 #'   top to bottom: the gene track (when `annotations` is given), one read
 #'   panel per sample, the smooth panel, and the delta panel (when shown).
@@ -192,10 +216,11 @@
 #'   without `sa_side` (built by hand, or by ggmethylation < 0.6.0) are
 #'   marked at their clipped end(s) as before, from `clip_side`.
 #' @param show_ci Logical. When `TRUE` (default), a shaded ribbon showing the
-#'   loess confidence interval (`lower`/`upper` from [smooth_methylation()])
-#'   is drawn behind each smooth line in the smooth panel. Has no effect when
-#'   fewer than 4 unique positions are available for a group/code (no CI is
-#'   computed in that case). Set to `FALSE` to hide the ribbon.
+#'   loess confidence interval (`lower`/`upper` from [smooth_methylation()]),
+#'   or with `smooth_method = "bin"` the per-bin standard-error band, is drawn
+#'   behind each smooth line in the smooth panel. With loess it has no effect
+#'   when fewer than 4 unique positions are available for a group/code (no CI
+#'   is computed in that case). Set to `FALSE` to hide the ribbon.
 #' @param call_threshold `NULL` (default) or a number in `[0, 1]`. With
 #'   `NULL`, modification sites are coloured by a continuous probability
 #'   gradient (`colour_low` to `colour_high`) and the smooth panel plots the
@@ -220,7 +245,9 @@
 #'   Because binarised values are 0 or 1, positions with thin coverage
 #'   contribute coarser values than with continuous probabilities, so the
 #'   binary curve is noisier where few reads overlap. The loess span averages
-#'   over neighbouring positions. Note that the loess fit weights every
+#'   over neighbouring positions (with `smooth_method = "bin"`, each bin pools
+#'   its calls, so the band does widen where coverage is thin). Note that the
+#'   loess fit weights every
 #'   position equally regardless of how many reads cover it, so the confidence
 #'   ribbon (`show_ci`) reflects the scatter and density of positions, not read
 #'   coverage: it does not widen where coverage is thin. Fitted values are
@@ -236,8 +263,10 @@
 #'   site is called at `call_threshold`. Requires `call_threshold`.
 #' @param show_delta Logical. When `TRUE`, and grouping yields exactly two
 #'   groups, an additional panel is appended below the smooth panel showing
-#'   the signed difference in loess-smoothed modification probability between
-#'   the two groups (group2 - group1), filled with the colour of whichever
+#'   the signed difference in smoothed modification probability between
+#'   the two groups (group2 - group1; with `smooth_method = "bin"` the
+#'   difference of the two groups' bin means, empty where either group's bin
+#'   has no calls), filled with the colour of whichever
 #'   group is higher. Requires `data` to be grouped (`group_tag` or `snv` in
 #'   [read_methylation()]) with exactly two distinct group values and a single
 #'   modification code; otherwise the panel is skipped with a message. It is
@@ -245,6 +274,19 @@
 #'   no position, e.g. sites that do not overlap. Not
 #'   supported for multi-sample data (`multi_methylation_data`); the argument
 #'   is accepted there but ignored (with a message). Default `FALSE`.
+#' @param highlight `NULL` (default), or regions to shade across every panel
+#'   (gene track, read panels, smooth and delta panels), e.g. significant
+#'   regions, FIRE peaks or DMRs from another tool: a data frame with numeric
+#'   columns `start` and `end` (1-based, inclusive, `start <= end`, no `NA`)
+#'   and an optional `chrom` column, or a [GenomicRanges::GRanges]. Ranges on
+#'   another contig than the plotted region (by `chrom` or seqnames) are
+#'   dropped; without a `chrom` column every row is taken to be on the
+#'   region's contig. Ranges are clipped to the region, and each covers its
+#'   bases whole (from `start - 0.5` to `end + 0.5`). The shading is drawn
+#'   behind the data and changes no axis. When no range overlaps the region,
+#'   a warning is given and nothing is shaded.
+#' @param highlight_colour A single colour for the `highlight` shading
+#'   (default `"#FFD54F"`, amber), drawn semi-transparent.
 #'
 #' @return A [patchwork::patchwork] composite (also for ungrouped data), or,
 #'   when a single-sample `data` has no reads, a placeholder [ggplot2::ggplot]
@@ -280,6 +322,8 @@ plot_methylation = function(data, sort_by = NULL,
                             strand_colours = c("+" = "#4393C3", "-" = "#D6604D"),
                             group_colours = c("1" = "#0072B2", "2" = "#E69F00"),
                             smooth_span = NULL,
+                            smooth_method = c("loess", "bin"),
+                            bin_width = 20L,
                             panel_heights = NULL,
                             annotations = NULL,
                             variants = NULL,
@@ -289,7 +333,9 @@ plot_methylation = function(data, sort_by = NULL,
                             show_ci = TRUE,
                             call_threshold = NULL,
                             call_ambiguous = NULL,
-                            show_delta = FALSE) {
+                            show_delta = FALSE,
+                            highlight = NULL,
+                            highlight_colour = "#FFD54F") {
   # --- 1. Validate input ---
   multi = inherits(data, "multi_methylation_data")
   if (!multi && !inherits(data, "methylation_data")) {
@@ -298,6 +344,8 @@ plot_methylation = function(data, sort_by = NULL,
       call. = FALSE
     )
   }
+  # The unchanged default means "loess", as with match.arg().
+  if (identical(smooth_method, c("loess", "bin"))) smooth_method = "loess"
   .validate_plot_args(
     sort_by = sort_by, colour_low = colour_low, colour_high = colour_high,
     colour_ambiguous = colour_ambiguous,
@@ -309,6 +357,20 @@ plot_methylation = function(data, sort_by = NULL,
     show_cigar = show_cigar, show_supplementary = show_supplementary,
     show_ci = show_ci, show_delta = show_delta
   )
+  .check_choice(smooth_method, "smooth_method", c("loess", "bin"))
+  bin_width = .check_number(bin_width, "bin_width", min = 1, whole = TRUE)
+  .check_colours(highlight_colour, "highlight_colour", n = 1L)
+  highlight_ranges = NULL
+  if (!is.null(highlight)) {
+    highlight_ranges = .highlight_ranges(highlight, data$region)
+    if (nrow(highlight_ranges) == 0L) {
+      warning(sprintf(
+        "No `highlight` range overlaps the plotted region %s:%d-%d; nothing is highlighted.",
+        as.character(GenomicRanges::seqnames(data$region)),
+        GenomicRanges::start(data$region), GenomicRanges::end(data$region)
+      ), call. = FALSE)
+    }
+  }
   if (!is.null(variants) && !inherits(variants, "variant_data")) {
     stop("`variants` must be a `variant_data` object returned by read_variants().",
          call. = FALSE)
@@ -363,7 +425,8 @@ plot_methylation = function(data, sort_by = NULL,
   # codes present in any sample, as in the shared smooth panel), so the same
   # y means the same code in stacked panels.
   panel_codes = if (multi) .multi_sample_codes(samples)
-  opts = list(smooth_span = smooth_span, min_indel_size = min_indel_size,
+  opts = list(smooth_span = smooth_span, smooth_method = smooth_method,
+              bin_width = bin_width, min_indel_size = min_indel_size,
               show_cigar = show_cigar, show_ci = show_ci, binary = !is.null(call_threshold),
               group_colours = resolved_colours)
 
@@ -455,6 +518,13 @@ plot_methylation = function(data, sort_by = NULL,
       "`panel_heights` has length %d but there are %d panels.",
       length(heights), length(panels)
     ), call. = FALSE)
+  }
+
+  # User-supplied regions, shaded behind the data of every panel. Without
+  # `highlight` the panels are left exactly as built.
+  if (!is.null(highlight_ranges)) {
+    panels = lapply(panels, .add_highlight, ranges = highlight_ranges,
+                    colour = highlight_colour)
   }
 
   # Identical legends (modification scale, group, SA partner) from several
