@@ -5,6 +5,17 @@ for signal at nucleosome scale, shaded regions from other tools, and the
 full alignment span in the exported reads table. Reading and plotting with
 the default arguments give the same results as in 0.7.0.
 
+## Breaking changes
+
+- The reads TSV of `write_methylation()` ends with two columns, `bam_pos`
+  and `bam_end` (the full alignment span; `start` and `end` stay clipped to
+  the region). For a `multi_methylation_data` object, the reads and sites TSV
+  files of each sample also end with a `sample` column, and when any sample
+  is grouped every sample's files have the `group` column (`NA` for an
+  ungrouped sample), so the files of all samples can be stacked with
+  `rbind()`. Code that reads these files by column position, or stacks them
+  with files written by 0.7.0, needs updating. The BED output is unchanged.
+
 ## New features
 
 - `read_methylation(implicit_unmodified = )` takes modification codes (each
@@ -44,17 +55,6 @@ the default arguments give the same results as in 0.7.0.
   region. When no range overlaps the region, a warning is given.
 - `smooth_methylation()` (internal) has the arguments `method`, `bin_width`
   and `range` for the binned profile.
-
-## Behaviour changes
-
-- The reads TSV of `write_methylation()` ends with two columns, `bam_pos`
-  and `bam_end` (the full alignment span; `start` and `end` stay clipped to
-  the region). For a `multi_methylation_data` object, the reads and sites TSV
-  files of each sample also end with a `sample` column, and when any sample
-  is grouped every sample's files have the `group` column (`NA` for an
-  ungrouped sample), so the files of all samples can be stacked with
-  `rbind()`. Code that reads these files by column position, or stacks them
-  with files written by 0.7.0, needs updating. The BED output is unchanged.
 - `merge_methylation()` warns when the samples were read with different
   `implicit_unmodified` codes (a sample without them counts as none),
   naming the samples and codes: a mean over a zero-filled code is a rate per
