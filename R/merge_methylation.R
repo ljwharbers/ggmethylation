@@ -6,7 +6,12 @@
 #'
 #' All samples must cover the same genomic region and use the same
 #' modification code(s), in any order: the merged object and every sample
-#' in it take the first sample's order. At least one sample is required. Every sample must
+#' in it take the first sample's order. Samples read with different
+#' `implicit_unmodified` codes (see [read_methylation()]; a sample without
+#' them counts as none) are merged with a warning naming the samples and
+#' codes: a mean over a code whose unlisted bases count as unmodified is a
+#' rate per base, otherwise a mean call probability, so the two do not
+#' compare. At least one sample is required. Every sample must
 #' be supplied with a unique, non-missing name,
 #' either via R's named-argument syntax (`merge_methylation(A = md1, B = md2)`)
 #' or via the `.list` parameter (`merge_methylation(.list = list(A = md1, B = md2))`).
@@ -152,7 +157,23 @@ merge_methylation = function(..., .list = NULL) {
     }
   }
 
-  # --- 6. Return multi_methylation_data ---
+  # --- 6. Warn when samples differ in implicit_unmodified ---
+  # A mean over a zero-filled code is a rate per base; over the same code
+  # without zero rows it is a mean call probability. The two do not compare.
+  implicit = .implicit_by_sample(samples_list, first_code)
+  if (!.same_implicit(implicit)) {
+    all_codes = unique(unlist(implicit))
+    shared = Reduce(intersect, implicit)
+    differ = first_code[first_code %in% setdiff(all_codes, shared)]
+    warning(sprintf(paste0(
+      "Samples were read with different `implicit_unmodified` codes (%s): ",
+      "for code(s) %s some samples count unlisted bases as unmodified and ",
+      "others do not, so their means are a rate per base in one sample and a ",
+      "mean call probability in another."
+    ), .format_implicit(implicit), paste(differ, collapse = ", ")), call. = FALSE)
+  }
+
+  # --- 7. Return multi_methylation_data ---
   structure(
     list(
       samples  = samples_list,
@@ -163,7 +184,33 @@ merge_methylation = function(..., .list = NULL) {
   )
 }
 
+# Each sample's `implicit_unmodified` codes in the order of `mod_code`
+# (character(0) for a sample without them, or without the slot).
+.implicit_by_sample = function(samples, mod_code) {
+  lapply(samples, function(s) {
+    codes = as.character(s$implicit_unmodified)
+    c(mod_code[mod_code %in% codes], setdiff(codes, mod_code))
+  })
+}
+
+# Do all samples use the same `implicit_unmodified` codes?
+.same_implicit = function(implicit) {
+  all(vapply(implicit, setequal, logical(1L), implicit[[1L]]))
+}
+
+# "A: a; B: none" for the warning and print().
+.format_implicit = function(implicit) {
+  paste(sprintf("%s: %s", names(implicit), vapply(implicit, function(codes) {
+    if (length(codes) == 0L) "none" else paste(codes, collapse = ", ")
+  }, character(1L))), collapse = "; ")
+}
+
 #' Print a multi_methylation_data object
+#'
+#' Prints the region, the modification codes and the number of reads (per
+#' group, when grouped) of each sample. When the samples were read with
+#' `implicit_unmodified` (see [read_methylation()]), it names the codes whose
+#' unlisted bases count as unmodified, or says that the samples differ.
 #'
 #' @param x A `multi_methylation_data` object.
 #' @param ... Additional arguments (ignored).
@@ -180,6 +227,14 @@ print.multi_methylation_data = function(x, ...) {
   cat(sprintf("Region:   %s:%d-%d\n", chrom, start, end))
   cat(sprintf("Samples:  %d\n", length(x$samples)))
   cat(sprintf("Mod code: %s\n", paste(x$mod_code, collapse = ", ")))
+  implicit = .implicit_by_sample(x$samples, x$mod_code)
+  if (length(implicit) > 0L && !.same_implicit(implicit)) {
+    cat(sprintf("Unlisted bases counted as unmodified: differs between samples (%s)\n",
+                .format_implicit(implicit)))
+  } else if (length(implicit) > 0L && length(implicit[[1L]]) > 0L) {
+    cat(sprintf("Unlisted bases counted as unmodified for: %s\n",
+                paste(implicit[[1L]], collapse = ", ")))
+  }
   cat("\nPer-sample summary:\n")
 
   for (nm in names(x$samples)) {

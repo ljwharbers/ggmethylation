@@ -84,7 +84,8 @@
 # so overlapping bands never collapse into one self-crossing polygon. The
 # ribbon is layer 1 (drawn behind) and the lines layer 2; without a ribbon the
 # lines are layer 1. NA rows are kept: they are the breaks that
-# .insert_deletion_breaks() adds, and geom_line()/geom_ribbon() split there.
+# .insert_deletion_breaks() adds (loess), or the empty and deletion-masked
+# bins (binned profile), and geom_line()/geom_ribbon() split there.
 #
 # With `mark_isolated` (the binned profile), a value whose neighbours on its
 # line are both NA (or absent) - a bin between two empty bins, which a line
@@ -161,6 +162,13 @@
   if (is.null(opts$smooth_method)) "loess" else opts$smooth_method
 }
 
+# The bins of a binned profile over the plotted region (.bin_edges()), for
+# masking the bins inside consensus deletions; NULL with loess.
+.plot_bins = function(opts, region_start, region_end) {
+  if (.smooth_method(opts) != "bin") return(NULL)
+  .bin_edges(c(region_start, region_end), opts$bin_width)
+}
+
 # Modification codes in display order: the object's `mod_code` order,
 # restricted to codes that actually occur in `sites` (plus any stray codes).
 .present_codes = function(mod_code, sites) {
@@ -200,7 +208,8 @@
                                 bin_width = opts$bin_width,
                                 range = c(region_start, region_end))
   smoothed = .apply_deletion_breaks(smoothed, data$cigar_features, reads, "group",
-                                    opts$min_indel_size, opts$show_cigar)
+                                    opts$min_indel_size, opts$show_cigar,
+                                    bins = .plot_bins(opts, region_start, region_end))
 
   y_label = .smooth_y_label(opts$binary)
   binned = .smooth_method(opts) == "bin"
@@ -253,7 +262,8 @@
                             bin_width = opts$bin_width,
                             range = c(region_start, region_end))
     sm = .apply_deletion_breaks(sm, s$cigar_features, reads, "smooth_key",
-                                opts$min_indel_size, opts$show_cigar)
+                                opts$min_indel_size, opts$show_cigar,
+                                bins = .plot_bins(opts, region_start, region_end))
     sm$sample = rep(nm, nrow(sm))
     sm$group = if (is.null(s$group_tag)) rep(NA_character_, nrow(sm)) else sm$smooth_key
     if (!multi_code) sm$mod_code = rep(codes[1L], nrow(sm))
@@ -322,7 +332,8 @@
   delta_groups = attr(delta_df, "groups")
   if (isTRUE(opts$show_cigar)) {
     delta_df = .break_delta_on_deletions(delta_df, data$cigar_features, data$reads,
-                                         opts$min_indel_size)
+                                         opts$min_indel_size,
+                                         bins = .plot_bins(opts, region_start, region_end))
   }
   # No grid point where both groups have a value (sites that do not overlap,
   # or a group left with a single position): nothing to draw.

@@ -139,28 +139,6 @@
 #'   points per local fit regardless of region size or CpG density. Pass an
 #'   explicit value (e.g. `0.3`) to use a fixed span. Ignored with
 #'   `smooth_method = "bin"`.
-#' @param smooth_method `"loess"` (default) or `"bin"`: how the smooth panel
-#'   (and the delta panel) summarises the sites. `"loess"` fits a loess curve
-#'   to the per-position means (see `smooth_span`); its adaptive default span
-#'   is at least 0.15, i.e. ~15% of the region, too wide for nucleosome-scale
-#'   signal such as Fiber-seq m6A. `"bin"` cuts the region into fixed bins of `bin_width`
-#'   bases, anchored at the region start (bin `k` covers
-#'   `start + k * bin_width` .. `start + (k + 1) * bin_width - 1`; the last bin
-#'   is shorter when the region width is not a multiple), shared by every
-#'   group, modification code and sample. Each bin reports the mean of the
-#'   modification probability over all calls of a group (and code) in it,
-#'   reads and positions pooled (with `call_threshold`, the fraction of
-#'   methylated calls; with implicit-zero calls, e.g. m6A from an MM `.` flag
-#'   or read with `implicit_unmodified`, the rate per canonical base), drawn as a line through the bin centres.
-#'   The ribbon (`show_ci`) is the mean +/- 1.96 standard errors
-#'   (`sd / sqrt(n)` over the bin's calls), `NA` for a bin with a single call.
-#'   It treats calls as independent, which calls on one read are not, so it is
-#'   a lower bound on the uncertainty. A bin without calls is left empty, so
-#'   the line breaks there instead of bridging the gap, and a bin between two
-#'   empty bins is drawn as a point; choose a `bin_width` that gives most bins
-#'   a few calls (e.g. 100 or more for CpG 5mC).
-#' @param bin_width A whole number >= 1: the bin width in bases for
-#'   `smooth_method = "bin"` (default `20`). Ignored with `"loess"`.
 #' @param panel_heights Numeric vector giving relative heights of the panels,
 #'   top to bottom: the gene track (when `annotations` is given), one read
 #'   panel per sample, the smooth panel, and the delta panel (when shown).
@@ -200,7 +178,9 @@
 #'   appear as purple I-beam markers spanning the full height of the read bar;
 #'   deletions open a gap in the read bar and draw a thin black line. Smooth
 #'   lines (and the delta area) are interrupted where at least 75% of a
-#'   group's reads spanning the whole deletion carry it. Set to `FALSE` to hide these
+#'   group's reads spanning the whole deletion carry it (with
+#'   `smooth_method = "bin"`, by leaving empty the bins that lie wholly inside
+#'   such a deletion). Set to `FALSE` to hide these
 #'   features.
 #' @param min_indel_size Non-negative number. Minimum size (in bp) for
 #'   insertions and deletions to be displayed when `show_cigar = TRUE`. Indels
@@ -275,6 +255,31 @@
 #'   no position, e.g. sites that do not overlap. Not
 #'   supported for multi-sample data (`multi_methylation_data`); the argument
 #'   is accepted there but ignored (with a message). Default `FALSE`.
+#' @param smooth_method `"loess"` (default) or `"bin"`: how the smooth panel
+#'   (and the delta panel) summarises the sites. `"loess"` fits a loess curve
+#'   to the per-position means (see `smooth_span`); its adaptive default span
+#'   is at least 0.15, i.e. ~15% of the region, too wide for nucleosome-scale
+#'   signal such as Fiber-seq m6A. `"bin"` cuts the region into fixed bins of `bin_width`
+#'   bases, anchored at the region start (bin `k` covers
+#'   `start + k * bin_width` .. `start + (k + 1) * bin_width - 1`; the last bin
+#'   is shorter when the region width is not a multiple), shared by every
+#'   group, modification code and sample. Each bin reports the mean of the
+#'   modification probability over all calls of a group (and code) in it,
+#'   reads and positions pooled (with `call_threshold`, the fraction of
+#'   methylated calls; with implicit-zero calls, e.g. m6A from an MM `.` flag
+#'   or read with `implicit_unmodified`, the rate per canonical base), drawn as a line through the bin centres.
+#'   The ribbon (`show_ci`) is the mean +/- 1.96 standard errors
+#'   (`sd / sqrt(n)` over the bin's calls), `NA` for a bin with a single call.
+#'   It treats calls as independent, which calls on one read are not, so it is
+#'   a lower bound on the uncertainty. A bin without calls is left empty, so
+#'   the line breaks there instead of bridging the gap, and a bin between two
+#'   empty bins is drawn as a point; choose a `bin_width` that gives most bins
+#'   a few calls (e.g. 100 or more for CpG 5mC). A bin lying wholly inside a
+#'   consensus deletion (see `show_cigar`) is left empty too, in the smooth
+#'   and the delta panel; a bin that only partly overlaps one keeps its value,
+#'   so a deletion shorter than a bin does not break the line.
+#' @param bin_width A whole number >= 1: the bin width in bases for
+#'   `smooth_method = "bin"` (default `20`). Ignored with `"loess"`.
 #' @param highlight `NULL` (default), or regions to shade across every panel
 #'   (gene track, read panels, smooth and delta panels), e.g. significant
 #'   regions, FIRE peaks or DMRs from another tool: a data frame with numeric
@@ -323,8 +328,6 @@ plot_methylation = function(data, sort_by = NULL,
                             strand_colours = c("+" = "#4393C3", "-" = "#D6604D"),
                             group_colours = c("1" = "#0072B2", "2" = "#E69F00"),
                             smooth_span = NULL,
-                            smooth_method = c("loess", "bin"),
-                            bin_width = 20L,
                             panel_heights = NULL,
                             annotations = NULL,
                             variants = NULL,
@@ -335,6 +338,8 @@ plot_methylation = function(data, sort_by = NULL,
                             call_threshold = NULL,
                             call_ambiguous = NULL,
                             show_delta = FALSE,
+                            smooth_method = c("loess", "bin"),
+                            bin_width = 20L,
                             highlight = NULL,
                             highlight_colour = "#FFD54F") {
   # --- 1. Validate input ---

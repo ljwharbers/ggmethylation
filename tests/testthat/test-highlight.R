@@ -40,16 +40,49 @@ panel_ranges = function(p) {
 
 hl_df = data.frame(start = c(2000, 4500), end = c(2400, 4500))
 
-test_that("highlight = NULL leaves every panel exactly as it was", {
-  skip_if_not(file.exists(fixture_bam()))
-  md = hl_data()
-  ref = plot_methylation(md, show_delta = TRUE, annotations = hl_genes())
-  p = plot_methylation(md, show_delta = TRUE, annotations = hl_genes(), highlight = NULL)
-  expect_equal(n_layers(p), n_layers(ref))
-  for (i in seq_along(p)) {
-    expect_equal(ggplot2::ggplot_build(p[[i]])$data,
-                 ggplot2::ggplot_build(ref[[i]])$data)
+# The highlight layer: full-height rectangles (ymin -Inf, ymax Inf) in the
+# highlight colour. Other panels may start with a GeomRect of their own (e.g.
+# exons), so the class alone does not identify it.
+is_highlight_layer = function(l) {
+  inherits(l$geom, "GeomRect") && is.data.frame(l$data) &&
+    all(c("ymin", "ymax") %in% names(l$data)) &&
+    all(l$data$ymin == -Inf) && all(l$data$ymax == Inf) &&
+    identical(l$aes_params$fill, "#FFD54F")
+}
+
+# For each configuration (arguments to plot_methylation()): without
+# `highlight` no panel starts with the highlight layer, and every panel has
+# exactly one layer fewer than with it.
+expect_no_highlight_without_it = function(configs) {
+  for (nm in names(configs)) {
+    args = configs[[nm]]
+    ref = do.call(plot_methylation, args)
+    p = do.call(plot_methylation, c(args, list(highlight = hl_df)))
+    expect_equal(n_layers(ref), n_layers(p) - 1L, info = nm)
+    for (q in panel_list(ref)) expect_false(is_highlight_layer(q$layers[[1L]]), info = nm)
+    for (q in panel_list(p)) expect_true(is_highlight_layer(q$layers[[1L]]), info = nm)
   }
+}
+
+test_that("without highlight no panel has the highlight layer", {
+  skip_if_not(file.exists(fixture_bam()))
+  a = read_methylation(fixture_bam(), hl_region, max_reads = 10, seed = 1)
+  b = read_methylation(fixture_bam(), hl_region, group_tag = "HP", max_reads = 10, seed = 2)
+  expect_no_highlight_without_it(list(
+    plain = list(data = a),
+    grouped_delta = list(data = hl_data(), show_delta = TRUE, annotations = hl_genes()),
+    multi_sample = list(data = merge_methylation(A = a, B = b), smooth_method = "bin")
+  ))
+})
+
+test_that("without highlight no panel has the highlight layer, with variants", {
+  skip_if_not(file.exists(fixture_bam()))
+  skip_if_not_installed("VariantAnnotation")
+  vd = read_variants(fixture_vcf(), hl_region)
+  expect_no_highlight_without_it(list(
+    variants = list(data = hl_data(), variants = vd),
+    variants_delta = list(data = hl_data(), variants = vd, show_delta = TRUE)
+  ))
 })
 
 test_that("highlight adds exactly one rectangle layer, first, to every panel", {

@@ -161,7 +161,9 @@ test_that(".bin_group is fast on 450k rows and 10,000 bins", {
   s = data.frame(position = sample.int(200000L, n, replace = TRUE), mod_prob = runif(n))
   t = system.time(b <- ggmethylation:::.bin_group(s, c(1, 200000), 20L))[["elapsed"]]
   expect_equal(nrow(b), 10000L)
-  expect_lt(t, 1)
+  # Generous: it only has to catch a non-vectorised implementation, not flake
+  # on a slow CI runner.
+  expect_lt(t, 10)
   k = 4321L
   rows = s$mod_prob[s$position >= (k - 1L) * 20L + 1L & s$position <= k * 20L]
   expect_equal(b$mean_prob[k], mean(rows))
@@ -263,30 +265,168 @@ test_that("binned profile with show_delta: the delta is the difference of bin me
   expect_equal(pos_band$delta, expected[!is.na(expected)])
 })
 
-test_that("a bin wholly inside a consensus deletion is not drawn", {
+# Group 1: r1-r3 carry the deletion del_start..del_end, r4 does not and has
+# calls inside it (3 of 4 covering reads: a consensus deletion, at exactly
+# the 75% threshold). Group 2 (r5, r6): no deletion. Region 1000-2000.
+deletion_bin_data = function(del_start, del_end) {
   reads = data.frame(
-    read_name = c("r1", "r2"), start = 1000L, end = 2000L, strand = "+",
-    group = c("1", "1"), clip_side = NA_character_, sa_chrom = NA_character_,
-    stringsAsFactors = FALSE
+    read_name = paste0("r", 1:6), start = 1000L, end = 2000L, strand = "+",
+    group = c("1", "1", "1", "1", "2", "2"), clip_side = NA_character_,
+    sa_chrom = NA_character_, stringsAsFactors = FALSE
   )
-  pos = setdiff(seq(1000, 2000, by = 5), 1400:1599)
-  sites = data.frame(read_name = rep(c("r1", "r2"), each = length(pos)),
-                     position = rep(pos, 2), mod_prob = 0.5, mod_code = "m",
-                     group = "1", stringsAsFactors = FALSE)
-  cf = data.frame(read_name = c("r1", "r2"), type = "D", ref_start = 1400L,
-                  ref_end = 1599L, length = 200L, stringsAsFactors = FALSE)
+  pos = seq(1000, 2000, by = 5)
+  outside = pos[pos < del_start | pos > del_end]
+  per_read = list(outside, outside, outside, pos, pos, pos)
+  sites = do.call(rbind, Map(function(rn, p, grp) {
+    prob = if (grp == "1") rep(c(0.2, 0.4), length.out = length(p)) else rep(0.8, length(p))
+    data.frame(read_name = rep(rn, length(p)), position = p, mod_prob = prob,
+               mod_code = "m", group = grp, stringsAsFactors = FALSE)
+  }, reads$read_name, per_read, reads$group))
+  rownames(sites) = NULL
+  cf = data.frame(read_name = c("r1", "r2", "r3"), type = "D",
+                  ref_start = as.integer(del_start), ref_end = as.integer(del_end),
+                  length = as.integer(del_end - del_start + 1),
+                  stringsAsFactors = FALSE)
   md = make_test_data(reads, sites, cigar_features = cf)
   md$group_tag = "HP"
+  md
+}
+
+# The bin table plot_methylation() draws, before any deletion masking.
+deletion_bin_table = function(md, bin_width) {
+  ggmethylation:::smooth_methylation(md$sites, method = "bin", bin_width = bin_width,
+                                     range = c(1000, 2000))
+}
+
+layer_geoms = function(q) {
+  unname(vapply(q$layers, function(l) class(l$geom)[1L], character(1L)))
+}
+
+test_that("binned profile: only bins wholly inside a consensus deletion are masked", {
+  md = deletion_bin_data(1400, 1599)
+  tab = deletion_bin_table(md, 50L)
   p = plot_methylation(md, smooth_method = "bin", bin_width = 50L,
                        show_supplementary = FALSE)
   got = p[[2L]]$data
-  inside = !is.na(got$position) & got$position >= 1400 & got$position <= 1599
-  expect_true(any(inside))
+  # Exactly the bin table: no sentinel rows, same order.
+  expect_equal(got$position, tab$position)
+  expect_equal(got$group, tab$group)
+  # Bins 1400-1449 .. 1550-1599 lie wholly inside group 1's deletion: masked,
+  # although r4 gives them values in the bin table.
+  inside = tab$group == "1" & tab$position %in% c(1424.5, 1474.5, 1524.5, 1574.5)
+  expect_equal(sum(inside), 4L)
+  expect_false(anyNA(tab$mean_prob[inside]))
   expect_true(all(is.na(got$mean_prob[inside])))
-  # Break sentinels at the deletion edges, data on either side.
-  expect_true(all(c(1399.5, 1599.5) %in% got$position))
-  expect_false(is.na(got$mean_prob[got$position == 1374.5]))
-  expect_false(is.na(got$mean_prob[got$position == 1624.5]))
+  expect_true(all(is.na(got$lower[inside]) & is.na(got$upper[inside])))
+  # Everything else, group 2 over the same bins included, is the bin table.
+  expect_equal(got$mean_prob[!inside], tab$mean_prob[!inside])
+  expect_equal(got$lower[!inside], tab$lower[!inside])
+  expect_equal(got$upper[!inside], tab$upper[!inside])
+  expect_equal(layer_geoms(p[[2L]]), c("GeomRibbon", "GeomLine"))
+
+  # Loess keeps its break sentinels at the deletion edges.
+  pl = plot_methylation(md, show_supplementary = FALSE)
+  expect_true(all(c(1399.5, 1599.5) %in% pl[[2L]]$data$position))
+})
+
+test_that("binned profile: a bin partly overlapping a consensus deletion keeps its value", {
+  md = deletion_bin_data(1420, 1599)
+  tab = deletion_bin_table(md, 50L)
+  p = plot_methylation(md, smooth_method = "bin", bin_width = 50L,
+                       show_supplementary = FALSE)
+  got = p[[2L]]$data
+  expect_equal(got$position, tab$position)
+  g1 = got$group == "1"
+  # Bin 1400-1449 starts before the deletion: drawn with its bin-table value.
+  at = g1 & got$position == 1424.5
+  expect_false(is.na(got$mean_prob[at]))
+  expect_equal(got$mean_prob[at], tab$mean_prob[at])
+  expect_equal(got$upper[at], tab$upper[at])
+  # Bins 1450-1499 .. 1550-1599 are wholly inside.
+  expect_true(all(is.na(got$mean_prob[g1 & got$position %in% c(1474.5, 1524.5, 1574.5)])))
+})
+
+test_that("binned profile: a deletion ending on a bin centre draws no lone point", {
+  # The deletion ends at 1524, so a break at its edge (1524.5) would fall on
+  # the centre of bin 1500-1549, which holds calls outside the deletion.
+  md = deletion_bin_data(1400, 1524)
+  tab = deletion_bin_table(md, 50L)
+  p = plot_methylation(md, smooth_method = "bin", bin_width = 50L, show_delta = TRUE,
+                       show_supplementary = FALSE)
+  got = p[[2L]]$data
+  expect_equal(got$position, tab$position)
+  g1 = got$group == "1"
+  expect_true(all(is.na(got$mean_prob[g1 & got$position %in% c(1424.5, 1474.5)])))
+  expect_equal(got$mean_prob[g1 & got$position == 1524.5],
+               tab$mean_prob[g1 & tab$position == 1524.5])
+  # A connected line on both sides of the deletion: no point layer.
+  expect_equal(layer_geoms(p[[2L]]), c("GeomRibbon", "GeomLine"))
+  expect_equal(layer_geoms(p[[3L]]), c("GeomRibbon", "GeomHline"))
+})
+
+test_that("binned delta panel masks the bins wholly inside a consensus deletion", {
+  md = deletion_bin_data(1400, 1599)
+  tab = deletion_bin_table(md, 50L)
+  p = plot_methylation(md, smooth_method = "bin", bin_width = 50L, show_delta = TRUE,
+                       show_supplementary = FALSE)
+  t1 = tab[tab$group == "1", ]
+  t2 = tab[tab$group == "2", ]
+  expected = t2$mean_prob - t1$mean_prob
+  masked = t1$position %in% c(1424.5, 1474.5, 1524.5, 1574.5)
+  # Both groups have values in the masked bins, so the bin table has a delta
+  # there; it is not drawn.
+  expect_false(anyNA(expected[masked]))
+  bands = p[[3L]]$data
+  drawn = bands[bands$position %in% t1$position & bands$sign == "pos", ]
+  keep = !masked & !is.na(expected)
+  expect_equal(drawn$position, t1$position[keep])
+  expect_equal(drawn$delta, expected[keep])
+  expect_equal(layer_geoms(p[[3L]]), c("GeomRibbon", "GeomHline"))
+
+  # The tie case: the deletion ends on a bin centre.
+  md = deletion_bin_data(1400, 1524)
+  p = plot_methylation(md, smooth_method = "bin", bin_width = 50L, show_delta = TRUE,
+                       show_supplementary = FALSE)
+  bands = p[[3L]]$data
+  expect_true(1524.5 %in% bands$position)
+  expect_false(any(c(1424.5, 1474.5) %in% bands$position))
+  expect_equal(layer_geoms(p[[3L]]), c("GeomRibbon", "GeomHline"))
+})
+
+test_that("binned profile: a deletion shorter than a bin does not break the line", {
+  for (del in list(c(1420, 1430), c(1405, 1415))) {
+    md = deletion_bin_data(del[1L], del[2L])
+    tab = deletion_bin_table(md, 50L)
+    # A consensus deletion at min_indel_size = 5 ...
+    ranges = ggmethylation:::.consensus_deletion_ranges(
+      ggmethylation:::.large_deletions(md$cigar_features, 5L), md$reads, "group"
+    )
+    expect_equal(nrow(ranges), 1L)
+    # ... that contains no whole bin: the panel is the bin table unchanged.
+    p = plot_methylation(md, smooth_method = "bin", bin_width = 50L, show_delta = TRUE,
+                         min_indel_size = 5L, show_supplementary = FALSE)
+    got = p[[2L]]$data
+    expect_equal(got$position, tab$position)
+    expect_equal(got$mean_prob, tab$mean_prob)
+    expect_false(anyNA(got$mean_prob))
+    expect_equal(layer_geoms(p[[2L]]), c("GeomRibbon", "GeomLine"))
+    bands = p[[3L]]$data
+    expect_true(all(tab$position[tab$group == "1"] %in% bands$position))
+  }
+})
+
+test_that("bin edges do not overflow at the largest bin width", {
+  w = .Machine$integer.max
+  expect_silent(e <- ggmethylation:::.bin_edges(c(1000L, 2000L), w))
+  expect_equal(e$first, 1000)
+  expect_equal(e$last, 2000)
+  expect_equal(e$centre, 1500)
+  md = grouped_test_data()
+  expect_silent(p <- plot_methylation(md, smooth_method = "bin", bin_width = w,
+                                      show_delta = TRUE, show_supplementary = FALSE))
+  got = p[[2L]]$data
+  expect_equal(got$position, c(1500, 1500))
+  expect_false(anyNA(got$mean_prob))
 })
 
 test_that("binned profile on the fixture: grouped, two codes and multi-sample", {

@@ -94,7 +94,10 @@
 #'   right choice differs between codes: the same switch on 5mC (`"m"`)
 #'   would report every non-CpG C as unmodified. Only bases with a
 #'   reference position in the region are added (none inside insertions or
-#'   clips), and a read without an MM entry for the code gets none. Both
+#'   clips), and a read without an MM entry for the code gets none. As with
+#'   the `.` flag, bases inside insertions get no zero rows, so in
+#'   [plot_insertion_locus()] the inserted block shows only the listed calls
+#'   while the flanks show the rate. Both
 #'   entries of a two-strand code (`A+a` and `T-a`) are filled, each on its
 #'   own base. The cost is one row in `$sites` per canonical base: for a
 #'   two-strand m6A code one row per A and T, about 570 rows per read per

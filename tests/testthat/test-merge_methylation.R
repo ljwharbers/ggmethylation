@@ -185,3 +185,62 @@ test_that("merge_methylation explains that .list must be a list of objects", {
   md1 = make_methylation_data()
   expect_error(merge_methylation(.list = md1), "`.list` must be a named list")
 })
+
+# --- implicit_unmodified across samples ---
+
+test_that("samples without implicit_unmodified merge and print as before", {
+  md1 = make_methylation_data(n_reads = 2L)
+  md2 = make_methylation_data(n_reads = 4L)
+  expect_silent(merged <- merge_methylation(x = md1, y = md2))
+  expect_named(merged, c("samples", "region", "mod_code"))
+  expect_identical(
+    utils::capture.output(print(merged)),
+    c("multi_methylation_data object",
+      "Region:   chr1:1000-2000",
+      "Samples:  2",
+      "Mod code: m",
+      "",
+      "Per-sample summary:",
+      "  x: 2 reads",
+      "  y: 4 reads")
+  )
+})
+
+test_that("samples agreeing on implicit_unmodified merge silently and print the codes", {
+  md1 = make_methylation_data(mod_code = c("m", "a"), n_reads = 2L)
+  md2 = make_methylation_data(mod_code = c("a", "m"), n_reads = 4L)
+  md1$implicit_unmodified = "a"
+  md2$implicit_unmodified = "a"
+  expect_silent(merged <- merge_methylation(x = md1, y = md2))
+  expect_named(merged, c("samples", "region", "mod_code"))
+  out = utils::capture.output(print(merged))
+  expect_identical(out[5L], "Unlisted bases counted as unmodified for: a")
+  expect_false(any(grepl("differ", out)))
+})
+
+test_that("samples differing in implicit_unmodified give one warning naming them", {
+  md1 = make_methylation_data(mod_code = c("m", "a"), n_reads = 2L)
+  md2 = make_methylation_data(mod_code = c("m", "a"), n_reads = 4L)
+  md3 = make_methylation_data(mod_code = c("m", "a"), n_reads = 1L)
+  md1$implicit_unmodified = "a"
+  md3$implicit_unmodified = c("m", "a")
+  # md2 lacks the slot (read without the option, or by an older version).
+  expect_false("implicit_unmodified" %in% names(md2))
+  w = testthat::capture_warnings(merged <- merge_methylation(x = md1, y = md2, z = md3))
+  expect_length(w, 1L)
+  expect_match(w, "`implicit_unmodified`", fixed = TRUE)
+  expect_match(w, "x: a; y: none; z: m, a", fixed = TRUE)
+  expect_match(w, "code(s) m, a", fixed = TRUE)
+  expect_s3_class(merged, "multi_methylation_data")
+  out = utils::capture.output(print(merged))
+  expect_identical(
+    out[5L],
+    "Unlisted bases counted as unmodified: differs between samples (x: a; y: none; z: m, a)"
+  )
+
+  # Only the codes that differ are named.
+  md2$implicit_unmodified = "a"
+  w = testthat::capture_warnings(merge_methylation(x = md1, y = md2, z = md3))
+  expect_length(w, 1L)
+  expect_match(w, "code(s) m ", fixed = TRUE)
+})

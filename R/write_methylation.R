@@ -27,15 +27,18 @@
 #' `multi_methylation_data` object, `{prefix}` becomes `{prefix}_{sample}`
 #' for each sample, e.g. `out/run_A_reads.tsv` and `out/run_B_reads.tsv` for
 #' `prefix = "out/run"` and samples `A` and `B`. Each sample's reads file and TSV
-#' sites file then end with a `sample` column holding the sample name, so the
-#' per-sample files have the same columns and can be concatenated (e.g.
+#' sites file then end with a `sample` column holding the sample name. When
+#' any sample is grouped, every sample's reads and TSV sites files have the
+#' `group` column, `NA` for an ungrouped sample. So the per-sample files have
+#' the same columns and can be concatenated (e.g.
 #' `do.call(rbind, lapply(files, read.delim))`). A `methylation_data` object
 #' gets no `sample` column.
 #'
 #' **Reads file** (`{prefix}_reads.tsv[.gz]`)
 #'
 #' Always written as TSV with a header line. Columns: `read_name`, `start`,
-#' `end`, `strand`, `group` (only when the object carries a group tag),
+#' `end`, `strand`, `group` (only when the object, or for a multi-sample
+#' object any sample, carries a group tag),
 #' `mean_mod_prob`, `bam_pos`, `bam_end`, `sample` (multi-sample objects
 #' only). `start` and `end` are clipped to the region; `bam_pos` and
 #' `bam_end` are the full alignment span (BAM POS and the last reference base
@@ -52,7 +55,8 @@
 #' **Sites file — TSV** (`{prefix}_sites.tsv[.gz]`)
 #'
 #' Columns: `position`, `mod_prob`, `read_name`, `mod_code`, `group`
-#' (if present), `sample` (multi-sample objects only). Coordinates are
+#' (if present; for a multi-sample object, if present in any sample),
+#' `sample` (multi-sample objects only). Coordinates are
 #' 1-based (as stored in the object).
 #'
 #' **Sites file — BED** (`{prefix}_sites.bed[.gz]`)
@@ -122,9 +126,17 @@ write_methylation = function(data,
   }
 
   if (multi) {
+    # When any sample is grouped, every sample's TSV files get a `group`
+    # column (NA for an ungrouped sample), so the files can be stacked.
+    any_group = c(
+      reads = any(vapply(data$samples, .has_read_groups, logical(1L))),
+      sites = any(vapply(data$samples, function(x) "group" %in% names(x$sites),
+                         logical(1L)))
+    )
     for (s in samples) {
       .write_methylation_one(data$samples[[s]], paste0(prefix, "_", s),
-                             format, reads, sites, gzip, sample = s)
+                             format, reads, sites, gzip, sample = s,
+                             group_column = any_group)
     }
   } else {
     .write_methylation_one(data, prefix, format, reads, sites, gzip)
@@ -134,11 +146,20 @@ write_methylation = function(data,
 
 # Internal helpers --------------------------------------------------------
 
+# Does the reads table carry groups to write (a group tag and a `group` column)?
+.has_read_groups = function(data) {
+  !is.null(data$group_tag) && "group" %in% names(data$reads)
+}
+
 # Write the files of one methylation_data object (arguments already checked).
 # `sample` is the sample name of one sample of a multi_methylation_data
 # object, written as a `sample` column; NULL for a single object (no column).
+# `group_column` (c(reads = , sites = )) asks for a `group` column in the
+# reads / TSV sites file even when this object has none (written as NA), so
+# that the files of a grouped and an ungrouped sample have the same columns.
 .write_methylation_one = function(data, prefix, format, reads, sites, gzip,
-                                  sample = NULL) {
+                                  sample = NULL,
+                                  group_column = c(reads = FALSE, sites = FALSE)) {
   # --- Create output directory if needed ---
   out_dir = dirname(prefix)
   if (!is.na(out_dir) && out_dir != "." && !dir.exists(out_dir))
@@ -149,11 +170,13 @@ write_methylation = function(data,
 
   # --- Write reads ---
   if (reads) {
-    read_cols = c("read_name", "start", "end", "strand")
-    if (!is.null(data$group_tag) && "group" %in% names(data$reads))
-      read_cols = c(read_cols, "group")
-    read_cols = c(read_cols, "mean_mod_prob")
-    out = data$reads[, read_cols, drop = FALSE]
+    out = data$reads[, c("read_name", "start", "end", "strand"), drop = FALSE]
+    if (.has_read_groups(data)) {
+      out$group = data$reads$group
+    } else if (group_column[["reads"]]) {
+      out$group = rep(NA_character_, nrow(out))
+    }
+    out$mean_mod_prob = data$reads$mean_mod_prob
     # Full alignment span; NA for an object made before these columns existed.
     for (col in c("bam_pos", "bam_end")) {
       out[[col]] = if (col %in% names(data$reads)) data$reads[[col]]
@@ -166,10 +189,12 @@ write_methylation = function(data,
   # --- Write sites ---
   if (sites) {
     if (format == "tsv") {
-      site_cols = c("position", "mod_prob", "read_name", "mod_code")
-      if ("group" %in% names(data$sites))
-        site_cols = c(site_cols, "group")
-      out = data$sites[, site_cols, drop = FALSE]
+      out = data$sites[, c("position", "mod_prob", "read_name", "mod_code"), drop = FALSE]
+      if ("group" %in% names(data$sites)) {
+        out$group = data$sites$group
+      } else if (group_column[["sites"]]) {
+        out$group = rep(NA_character_, nrow(out))
+      }
       if (!is.null(sample)) out$sample = rep(sample, nrow(out))
       .write_table_maybe_gz(out, paste0(prefix, "_sites.tsv"), gzip)
     } else {

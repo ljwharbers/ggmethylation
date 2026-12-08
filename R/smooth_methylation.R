@@ -89,8 +89,11 @@
 # Fixed-width bins over `range` (first and last base, inclusive): bin k
 # (0-based) covers range[1] + k * width .. range[1] + (k + 1) * width - 1, the
 # last bin ending at range[2]. Returns the bins' first and last bases and
-# centres (the mean of the two).
+# centres (the mean of the two). The arithmetic is in doubles: with integer
+# inputs, `first + width` overflows for a width near .Machine$integer.max.
 .bin_edges = function(range, width) {
+  range = as.numeric(range)
+  width = as.numeric(width)
   n_bins = max(1L, as.integer(ceiling((range[2L] - range[1L] + 1) / width)))
   first = range[1L] + (seq_len(n_bins) - 1L) * width
   last = pmin(first + width - 1, range[2L])

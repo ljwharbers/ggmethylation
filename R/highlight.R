@@ -2,45 +2,16 @@
 # to the plotted region, and the shaded rectangles added to every panel.
 
 # Ranges of `highlight` (a data frame with `start`, `end` and an optional
-# `chrom` column, or a GRanges) on the contig of `region`, clipped to it.
-# Returns a data frame with `start` and `end` (1-based, inclusive), possibly
-# with zero rows; stops naming `highlight` on anything malformed. Rows on
-# another contig are dropped; without a `chrom` column every row is taken to
-# be on the region's contig.
+# `chrom` column, or a GRanges; checked by .check_ranges()) on the contig of
+# `region`, clipped to it. Returns a data frame with `start` and `end`
+# (1-based, inclusive), possibly with zero rows. Rows on another contig are
+# dropped; without a `chrom` column every row is taken to be on the region's
+# contig.
 .highlight_ranges = function(highlight, region) {
-  bad = function(what) {
-    stop(sprintf("`highlight` %s.", what), call. = FALSE)
-  }
-  if (inherits(highlight, "GRanges")) {
-    chrom = as.character(GenomicRanges::seqnames(highlight))
-    start = GenomicRanges::start(highlight)
-    end = GenomicRanges::end(highlight)
-  } else if (is.data.frame(highlight)) {
-    if (!all(c("start", "end") %in% names(highlight))) {
-      bad("must have columns `start` and `end`")
-    }
-    start = highlight[["start"]]
-    end = highlight[["end"]]
-    if (!is.numeric(start) || !is.numeric(end)) {
-      bad("columns `start` and `end` must be numeric")
-    }
-    if (anyNA(start) || anyNA(end) || !all(is.finite(start)) || !all(is.finite(end))) {
-      bad("columns `start` and `end` must not contain NA or infinite values")
-    }
-    if (any(start > end)) {
-      bad("must have `start <= end` in every row")
-    }
-    chrom = NULL
-    if ("chrom" %in% names(highlight)) {
-      chrom = highlight[["chrom"]]
-      if (!(is.character(chrom) || is.factor(chrom)) || anyNA(chrom)) {
-        bad("column `chrom` must be character without NAs")
-      }
-      chrom = as.character(chrom)
-    }
-  } else {
-    bad("must be NULL, a data frame with columns `start` and `end`, or a GRanges")
-  }
+  ranges = .check_ranges(highlight, "highlight")
+  start = ranges$start
+  end = ranges$end
+  chrom = ranges$chrom
 
   region_chrom = as.character(GenomicRanges::seqnames(region))
   region_start = GenomicRanges::start(region)

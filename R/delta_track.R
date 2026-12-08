@@ -40,8 +40,9 @@
 
 # Ribbon data for the delta area: one "pos" band (0 .. max(delta, 0)) and one
 # "neg" band (min(delta, 0) .. 0) per stretch of non-NA delta values. The NA
-# rows that .insert_deletion_breaks() adds split the stretches, so the area is
-# interrupted over consensus deletions exactly like the smooth lines. Points
+# rows that .insert_deletion_breaks() adds (loess), or the bins masked by
+# .break_delta_on_deletions() (binned profile), split the stretches, so the
+# area is interrupted over consensus deletions exactly like the smooth lines. Points
 # where the delta changes sign are added at the interpolated zero crossing so
 # the two bands meet without a gap, and bands that are zero-height throughout
 # are dropped. Each row keeps the signed `delta` it was built from.

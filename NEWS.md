@@ -29,8 +29,13 @@ the default arguments give the same results as in 0.7.0.
   band of +/- 1.96 standard errors (`sd / sqrt(n)`); because calls on one
   read are not independent, the band is a lower bound on the uncertainty.
   An empty bin breaks the line, and a bin between two empty bins is drawn as
-  a point. The loess default span (at least 15% of the region) is too wide
-  for nucleosome-scale m6A signal; bins of 20 bp are not.
+  a point. At a consensus deletion, the bins lying wholly inside it are
+  left empty (in the smooth and the delta panel) and a bin that only partly
+  overlaps it keeps its value, so a deletion shorter than a bin does not
+  break the line. The loess default span (at least 15% of the region) is too wide
+  for nucleosome-scale m6A signal; bins of 20 bp are not. The new arguments
+  of `plot_methylation()` come after `show_delta`, so positional calls
+  written for 0.7.0 work unchanged.
 - `plot_methylation(highlight = , highlight_colour = )` shades regions, such
   as DMRs or peaks called by another tool, behind the data of every panel
   (gene track, read panels, smooth and delta panels). `highlight` is a data
@@ -45,10 +50,17 @@ the default arguments give the same results as in 0.7.0.
 - The reads TSV of `write_methylation()` ends with two columns, `bam_pos`
   and `bam_end` (the full alignment span; `start` and `end` stay clipped to
   the region). For a `multi_methylation_data` object, the reads and sites TSV
-  files of each sample also end with a `sample` column, so the files of all
-  samples can be stacked with `rbind()`. Code that reads these files by
-  column position, or stacks them with files written by 0.7.0, needs
-  updating. The BED output is unchanged.
+  files of each sample also end with a `sample` column, and when any sample
+  is grouped every sample's files have the `group` column (`NA` for an
+  ungrouped sample), so the files of all samples can be stacked with
+  `rbind()`. Code that reads these files by column position, or stacks them
+  with files written by 0.7.0, needs updating. The BED output is unchanged.
+- `merge_methylation()` warns when the samples were read with different
+  `implicit_unmodified` codes (a sample without them counts as none),
+  naming the samples and codes: a mean over a zero-filled code is a rate per
+  base, over the same code without zero rows a mean call probability. The
+  `print()` method of the merged object names the zero-filled codes when all
+  samples agree, and says when they differ.
 
 # ggmethylation 0.7.0
 

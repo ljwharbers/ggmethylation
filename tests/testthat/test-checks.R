@@ -87,3 +87,41 @@ test_that(".check_colours rejects invalid colours, NAs and wrong lengths", {
   expect_error(.check_colours(c("red", "blue"), "col", n = 1L),
                "`col` must be a single colour")
 })
+
+test_that(".check_ranges accepts data frames and GRanges and returns their columns", {
+  df = data.frame(start = c(2000L, 4500L), end = c(2400L, 4500L))
+  expect_identical(.check_ranges(df, "hl"),
+                   list(start = c(2000L, 4500L), end = c(2400L, 4500L), chrom = NULL))
+  # Doubles stay doubles; a factor chrom becomes character.
+  r = .check_ranges(data.frame(chrom = factor(c("chr1", "chr2")), start = c(1, 5),
+                               end = c(2, 5)), "hl")
+  expect_identical(r, list(start = c(1, 5), end = c(2, 5), chrom = c("chr1", "chr2")))
+  gr = GenomicRanges::GRanges(c("chr1", "chr2"), IRanges::IRanges(c(10, 30), c(20, 40)))
+  expect_identical(.check_ranges(gr, "hl"),
+                   list(start = c(10L, 30L), end = c(20L, 40L), chrom = c("chr1", "chr2")))
+  # Empty input is valid (it highlights nothing).
+  expect_identical(.check_ranges(data.frame(start = numeric(0), end = numeric(0)), "hl"),
+                   list(start = numeric(0), end = numeric(0), chrom = NULL))
+  expect_identical(.check_ranges(GenomicRanges::GRanges(), "hl"),
+                   list(start = integer(0), end = integer(0), chrom = character(0)))
+})
+
+test_that(".check_ranges rejects other types, missing columns and bad values", {
+  expect_error(.check_ranges("chr1:1-2", "hl"),
+               "`hl` must be NULL, a data frame with columns `start` and `end`, or a GRanges\\.")
+  expect_error(.check_ranges(list(start = 1, end = 2), "hl"), "`hl` must be NULL, a data frame")
+  expect_error(.check_ranges(data.frame(begin = 1, end = 2), "hl"),
+               "`hl` must have columns `start` and `end`\\.")
+  expect_error(.check_ranges(data.frame(start = "1", end = 2), "hl"),
+               "`hl` columns `start` and `end` must be numeric\\.")
+  expect_error(.check_ranges(data.frame(start = NA_real_, end = 2), "hl"),
+               "`hl` columns `start` and `end` must not contain NA or infinite values\\.")
+  expect_error(.check_ranges(data.frame(start = 1, end = Inf), "hl"),
+               "`hl` columns `start` and `end` must not contain NA or infinite values\\.")
+  expect_error(.check_ranges(data.frame(start = 3, end = 2), "hl"),
+               "`hl` must have `start <= end` in every row\\.")
+  expect_error(.check_ranges(data.frame(chrom = NA, start = 1, end = 2), "hl"),
+               "`hl` column `chrom` must be character without NAs\\.")
+  expect_error(.check_ranges(data.frame(chrom = 1, start = 1, end = 2), "hl"),
+               "`hl` column `chrom` must be character without NAs\\.")
+})

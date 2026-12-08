@@ -245,7 +245,8 @@ test_that("objects with and without the slot print, summarise, merge and write",
   expect_false("implicit_unmodified" %in% names(old))
   expect_silent(utils::capture.output(print(old), print(summary(old))))
 
-  merged = merge_methylation(new = md, old = old)
+  expect_warning(merged <- merge_methylation(new = md, old = old),
+                 "new: a; old: none")
   expect_s3_class(merged, "multi_methylation_data")
   out = utils::capture.output(print(merged), print(summary(merged)))
   expect_equal(sum(grepl("Implicit zeros:", out, fixed = TRUE)), 1L)

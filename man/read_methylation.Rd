@@ -106,7 +106,10 @@ or smooth line is close to 1 everywhere. It is per code because the
 right choice differs between codes: the same switch on 5mC (\code{"m"})
 would report every non-CpG C as unmodified. Only bases with a
 reference position in the region are added (none inside insertions or
-clips), and a read without an MM entry for the code gets none. Both
+clips), and a read without an MM entry for the code gets none. As with
+the \code{.} flag, bases inside insertions get no zero rows, so in
+\code{\link[=plot_insertion_locus]{plot_insertion_locus()}} the inserted block shows only the listed calls
+while the flanks show the rate. Both
 entries of a two-strand code (\code{A+a} and \code{T-a}) are filled, each on its
 own base. The cost is one row in \verb{$sites} per canonical base: for a
 two-strand m6A code one row per A and T, about 570 rows per read per

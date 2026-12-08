@@ -238,3 +238,44 @@ test_that("single-sample BED output is unchanged by the new columns", {
   expect_equal(ncol(bed), 6L)
   expect_equal(nrow(bed), nrow(md$sites))
 })
+
+test_that("a grouped and an ungrouped sample write files that concatenate", {
+  bam = fixture_bam()
+  md_g = read_methylation(bam, "chr1:2000-4000", group_tag = "HP",
+                          max_reads = 10, seed = 1)
+  md_u = read_methylation(bam, "chr1:2000-4000", max_reads = 8, seed = 2)
+  expect_false("group" %in% names(md_u$reads))
+  expect_false("group" %in% names(md_u$sites))
+  multi = merge_methylation(G = md_g, U = md_u)
+  dir = tempfile("mixedgroups")
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  prefix = file.path(dir, "run")
+  write_methylation(multi, prefix)
+
+  read_cols = c("read_name", "start", "end", "strand", "group",
+                "mean_mod_prob", "bam_pos", "bam_end", "sample")
+  site_cols = c("position", "mod_prob", "read_name", "mod_code", "group", "sample")
+  for (type in c("reads", "sites")) {
+    files = file.path(dir, sprintf("run_%s_%s.tsv", c("G", "U"), type))
+    tabs = lapply(files, utils::read.delim, stringsAsFactors = FALSE)
+    want = if (type == "reads") read_cols else site_cols
+    expect_identical(names(tabs[[1L]]), want)
+    expect_identical(names(tabs[[2L]]), want)
+    # The ungrouped sample's group is NA; the grouped one's is its own.
+    expect_true(all(is.na(tabs[[2L]]$group)))
+    expect_equal(as.character(tabs[[1L]]$group),
+                 as.character(multi$samples$G[[type]]$group))
+    # The documented way to stack the per-sample files.
+    all_rows = do.call(rbind, lapply(files, utils::read.delim))
+    expect_identical(names(all_rows), want)
+    expect_equal(nrow(all_rows), nrow(multi$samples$G[[type]]) +
+                   nrow(multi$samples$U[[type]]))
+  }
+
+  # A single ungrouped object still has no group column.
+  write_methylation(md_u, file.path(dir, "single"))
+  single = utils::read.delim(file.path(dir, "single_reads.tsv"))
+  expect_false("group" %in% names(single))
+  single = utils::read.delim(file.path(dir, "single_sites.tsv"))
+  expect_false("group" %in% names(single))
+})
