@@ -102,33 +102,35 @@
 # (NULL itself is the caller's to handle; the message lists it because every
 # caller accepts it.)
 .check_ranges = function(x, name) {
-  fail = function(what) stop(sprintf("`%s` %s.", name, what), call. = FALSE)
   if (inherits(x, "GRanges")) {
     return(list(start = GenomicRanges::start(x), end = GenomicRanges::end(x),
                 chrom = as.character(GenomicRanges::seqnames(x))))
   }
   if (!is.data.frame(x)) {
-    fail("must be NULL, a data frame with columns `start` and `end`, or a GRanges")
+    stop(sprintf("`%s` must be NULL, a data frame with columns `start` and `end`, or a GRanges.",
+                 name), call. = FALSE)
   }
   if (!all(c("start", "end") %in% names(x))) {
-    fail("must have columns `start` and `end`")
+    stop(sprintf("`%s` must have columns `start` and `end`.", name), call. = FALSE)
   }
   start = x[["start"]]
   end = x[["end"]]
   if (!is.numeric(start) || !is.numeric(end)) {
-    fail("columns `start` and `end` must be numeric")
+    stop(sprintf("`%s` columns `start` and `end` must be numeric.", name), call. = FALSE)
   }
   if (!all(is.finite(start)) || !all(is.finite(end))) {
-    fail("columns `start` and `end` must not contain NA or infinite values")
+    stop(sprintf("`%s` columns `start` and `end` must not contain NA or infinite values.",
+                 name), call. = FALSE)
   }
   if (any(start > end)) {
-    fail("must have `start <= end` in every row")
+    stop(sprintf("`%s` must have `start <= end` in every row.", name), call. = FALSE)
   }
   chrom = NULL
   if ("chrom" %in% names(x)) {
     chrom = x[["chrom"]]
     if (!(is.character(chrom) || is.factor(chrom)) || anyNA(chrom)) {
-      fail("column `chrom` must be character without NAs")
+      stop(sprintf("`%s` column `chrom` must be character without NAs.", name),
+           call. = FALSE)
     }
     chrom = as.character(chrom)
   }
