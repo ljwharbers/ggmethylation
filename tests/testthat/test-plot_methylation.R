@@ -282,3 +282,30 @@ test_that("plot_methylation handles retained NA groups when showing CIGAR deleti
   expect_true(nrow(poly_data) > 0L)
   expect_true("grey50" %in% poly_data$fill)
 })
+
+test_that("the arguments up to show_delta are those of 0.7.0, in order", {
+  # Formals of plot_methylation() on main (0.7.0); later arguments come after
+  # `show_delta`, so positional calls keep working.
+  main_formals = c(
+    "data", "sort_by", "colour_low", "colour_high", "colour_ambiguous",
+    "line_width", "colour_strand", "strand_colours", "group_colours",
+    "smooth_span", "panel_heights", "annotations", "variants", "show_cigar",
+    "min_indel_size", "show_supplementary", "show_ci", "call_threshold",
+    "call_ambiguous", "show_delta"
+  )
+  f = names(formals(plot_methylation))
+  expect_identical(f[seq_along(main_formals)], main_formals)
+  expect_identical(f[-seq_along(main_formals)],
+                   c("smooth_method", "bin_width", "highlight", "highlight_colour"))
+})
+
+test_that("a positional call through panel_heights works as in 0.7.0", {
+  md = make_grouped_plot_data()
+  expect_no_error(
+    p <- plot_methylation(md, NULL, "#BDBDBD", "#C62828", "#78909C", 0.2, FALSE,
+                          c("+" = "#4393C3", "-" = "#D6604D"),
+                          c("1" = "#0072B2", "2" = "#E69F00"), NULL, c(2, 1))
+  )
+  expect_s3_class(p, "patchwork")
+  expect_equal(p$patches$layout$heights, c(2, 1))
+})

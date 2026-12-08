@@ -13,6 +13,24 @@
   do.call(paste, c(parts, sep = "\r"))
 }
 
+# TRUE for each non-NA value whose neighbours on the same line (`line`, in
+# position order) are NA or absent: geom_line() and geom_ribbon() draw nothing
+# for it. Returned in the input order.
+.isolated_values = function(position, value, line) {
+  n = length(value)
+  if (n == 0L) return(logical(0L))
+  o = order(line, position)
+  v = !is.na(value[o])
+  ln = line[o]
+  same_prev = c(FALSE, ln[-1L] == ln[-n])
+  same_next = c(ln[-n] == ln[-1L], FALSE)
+  prev_ok = same_prev & c(FALSE, v[-n])
+  next_ok = same_next & c(v[-1L], FALSE)
+  out = logical(n)
+  out[o] = v & !prev_ok & !next_ok
+  out
+}
+
 # Common ggplot2 layers for the smoothed modification probability panel.
 # Returns a list of scales/coords/theme components shared by every branch.
 # `y_label` differs between call modes: continuous mode plots a mean probability,
@@ -66,13 +84,19 @@
 # so overlapping bands never collapse into one self-crossing polygon. The
 # ribbon is layer 1 (drawn behind) and the lines layer 2; without a ribbon the
 # lines are layer 1. NA rows are kept: they are the breaks that
-# .insert_deletion_breaks() adds, and geom_line()/geom_ribbon() split there.
+# .insert_deletion_breaks() adds (loess), or the empty and deletion-masked
+# bins (binned profile), and geom_line()/geom_ribbon() split there.
+#
+# With `mark_isolated` (the binned profile), a value whose neighbours on its
+# line are both NA (or absent) - a bin between two empty bins, which a line
+# cannot draw - gets a point, in a third layer after the lines. The layer is
+# only added when there is such a value.
 .build_smooth_panel = function(smoothed, region_start, region_end, y_label,
                                show_ci, colour = NULL, linetype = NULL,
                                labels = list(), colour_values = NULL,
                                linetype_values = NULL, linetype_name = NULL,
                                fixed_colour = .PROB_GRADIENT$high,
-                               colour_guide = TRUE) {
+                               colour_guide = TRUE, mark_isolated = FALSE) {
   col_sym = .data_col
   smoothed$.line = .line_id(smoothed, c(colour, linetype))
   aes_args = list(x = quote(.data$position), y = quote(.data$mean_prob),
@@ -100,6 +124,15 @@
   } else {
     ggplot2::geom_line(linewidth = 1, na.rm = TRUE)
   }
+  if (isTRUE(mark_isolated)) {
+    lone = smoothed[.isolated_values(smoothed$position, smoothed$mean_prob,
+                                     smoothed$.line), , drop = FALSE]
+    if (nrow(lone) > 0L) {
+      pt_args = list(data = lone, size = 1.5, show.legend = FALSE)
+      if (is.null(colour)) pt_args$colour = fixed_colour
+      p = p + do.call(ggplot2::geom_point, pt_args)
+    }
+  }
   p = p +
     .smooth_panel_base(region_start, region_end, y_label) +
     do.call(ggplot2::labs, c(list(x = "Genomic position (bp)"), labels))
@@ -121,6 +154,19 @@
     p = p + ggplot2::guides(colour = "none")
   }
   p
+}
+
+# The smooth panels' summary: `opts$smooth_method` ("loess" or "bin"), with
+# "loess" when unset (internal callers that predate the binned profile).
+.smooth_method = function(opts) {
+  if (is.null(opts$smooth_method)) "loess" else opts$smooth_method
+}
+
+# The bins of a binned profile over the plotted region (.bin_edges()), for
+# masking the bins inside consensus deletions; NULL with loess.
+.plot_bins = function(opts, region_start, region_end) {
+  if (.smooth_method(opts) != "bin") return(NULL)
+  .bin_edges(c(region_start, region_end), opts$bin_width)
 }
 
 # Modification codes in display order: the object's `mod_code` order,
@@ -157,11 +203,16 @@
   }
   smoothed = smooth_methylation(sites_agg, group_col = "group",
                                 mod_code_col = if (multi_code) "mod_code",
-                                span = opts$smooth_span)
+                                span = opts$smooth_span,
+                                method = .smooth_method(opts),
+                                bin_width = opts$bin_width,
+                                range = c(region_start, region_end))
   smoothed = .apply_deletion_breaks(smoothed, data$cigar_features, reads, "group",
-                                    opts$min_indel_size, opts$show_cigar)
+                                    opts$min_indel_size, opts$show_cigar,
+                                    bins = .plot_bins(opts, region_start, region_end))
 
   y_label = .smooth_y_label(opts$binary)
+  binned = .smooth_method(opts) == "bin"
   if (grouped) {
     .build_smooth_panel(
       smoothed, region_start, region_end, y_label, opts$show_ci,
@@ -169,7 +220,7 @@
       labels = list(colour = "Group"), colour_values = opts$group_colours,
       linetype_values = if (multi_code) .linetype_values(codes, "modification codes"),
       linetype_name = "Modification",
-      colour_guide = FALSE
+      colour_guide = FALSE, mark_isolated = binned
     )
   } else if (multi_code) {
     # One line per code, by line type as in every other smooth panel, in the
@@ -177,9 +228,10 @@
     .build_smooth_panel(smoothed, region_start, region_end, y_label, opts$show_ci,
                         linetype = "mod_code",
                         linetype_values = .linetype_values(codes, "modification codes"),
-                        linetype_name = "Modification")
+                        linetype_name = "Modification", mark_isolated = binned)
   } else {
-    .build_smooth_panel(smoothed, region_start, region_end, y_label, opts$show_ci)
+    .build_smooth_panel(smoothed, region_start, region_end, y_label, opts$show_ci,
+                        mark_isolated = binned)
   }
 }
 
@@ -205,9 +257,13 @@
 
     sm = smooth_methylation(sites, group_col = "smooth_key",
                             mod_code_col = if (multi_code) "mod_code",
-                            span = opts$smooth_span)
+                            span = opts$smooth_span,
+                            method = .smooth_method(opts),
+                            bin_width = opts$bin_width,
+                            range = c(region_start, region_end))
     sm = .apply_deletion_breaks(sm, s$cigar_features, reads, "smooth_key",
-                                opts$min_indel_size, opts$show_cigar)
+                                opts$min_indel_size, opts$show_cigar,
+                                bins = .plot_bins(opts, region_start, region_end))
     sm$sample = rep(nm, nrow(sm))
     sm$group = if (is.null(s$group_tag)) rep(NA_character_, nrow(sm)) else sm$smooth_key
     if (!multi_code) sm$mod_code = rep(codes[1L], nrow(sm))
@@ -223,6 +279,7 @@
   smoothed$sample = factor(smoothed$sample, levels = sample_levels)
 
   y_label = .smooth_y_label(opts$binary)
+  binned = .smooth_method(opts) == "bin"
   if (any(!vapply(samples, function(s) is.null(s$group_tag), logical(1L)))) {
     # Colour = group; linetype = sample, or sample x code with several codes.
     if (multi_code) {
@@ -243,13 +300,13 @@
                         colour_values = opts$group_colours,
                         linetype_values = .linetype_values(lt_levels, "line types (samples x codes)"),
                         linetype_name = lt_name,
-                        colour_guide = FALSE)
+                        colour_guide = FALSE, mark_isolated = binned)
   } else {
     .build_smooth_panel(smoothed, region_start, region_end, y_label, opts$show_ci,
                         colour = "sample", linetype = if (multi_code) "mod_code",
                         labels = list(colour = "Sample"),
                         linetype_values = if (multi_code) .linetype_values(codes, "modification codes"),
-                        linetype_name = "Modification")
+                        linetype_name = "Modification", mark_isolated = binned)
   }
 }
 
@@ -265,14 +322,18 @@
     ))
     return(NULL)
   }
-  delta_df = .compute_group_delta(sites_agg, "group", span = opts$smooth_span)
+  delta_df = .compute_group_delta(sites_agg, "group", span = opts$smooth_span,
+                                  method = .smooth_method(opts),
+                                  bin_width = opts$bin_width,
+                                  range = c(region_start, region_end))
   if (is.null(delta_df)) return(NULL)
   # Read the group names off the attribute *now*: breaking the line on
   # deletions rebuilds delta_df, which drops attributes.
   delta_groups = attr(delta_df, "groups")
   if (isTRUE(opts$show_cigar)) {
     delta_df = .break_delta_on_deletions(delta_df, data$cigar_features, data$reads,
-                                         opts$min_indel_size)
+                                         opts$min_indel_size,
+                                         bins = .plot_bins(opts, region_start, region_end))
   }
   # No grid point where both groups have a value (sites that do not overlap,
   # or a group left with a single position): nothing to draw.
@@ -286,5 +347,6 @@
   .build_delta_panel(delta_df, region_start, region_end,
                      .delta_y_label(opts$binary),
                      fill_pos = unname(group_colours[delta_groups[2L]]),
-                     fill_neg = unname(group_colours[delta_groups[1L]]))
+                     fill_neg = unname(group_colours[delta_groups[1L]]),
+                     mark_isolated = .smooth_method(opts) == "bin")
 }

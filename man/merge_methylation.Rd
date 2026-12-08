@@ -33,7 +33,12 @@ plotting with \code{\link[=plot_methylation]{plot_methylation()}}.
 \details{
 All samples must cover the same genomic region and use the same
 modification code(s), in any order: the merged object and every sample
-in it take the first sample's order. At least one sample is required. Every sample must
+in it take the first sample's order. Samples read with different
+\code{implicit_unmodified} codes (see \code{\link[=read_methylation]{read_methylation()}}; a sample without
+them counts as none) are merged with a warning naming the samples and
+codes: a mean over a code whose unlisted bases count as unmodified is a
+rate per base, otherwise a mean call probability, so the two do not
+compare. At least one sample is required. Every sample must
 be supplied with a unique, non-missing name,
 either via R's named-argument syntax (\code{merge_methylation(A = md1, B = md2)})
 or via the \code{.list} parameter (\code{merge_methylation(.list = list(A = md1, B = md2))}).

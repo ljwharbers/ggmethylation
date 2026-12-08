@@ -4,7 +4,17 @@
 \alias{parse_mm_ml}
 \title{Parse MM and ML tags for a single read}
 \usage{
-parse_mm_ml(seq, mm_tag, ml_tag, mod_code, strand, cigar, pos, mn = NULL)
+parse_mm_ml(
+  seq,
+  mm_tag,
+  ml_tag,
+  mod_code,
+  strand,
+  cigar,
+  pos,
+  mn = NULL,
+  implicit_unmodified = FALSE
+)
 }
 \arguments{
 \item{seq}{Character. The read sequence from the BAM SEQ field.}
@@ -27,6 +37,10 @@ for 5mC, \code{"h"} for 5hmC).}
 length the MM/ML tags were written for). \code{NULL} or \code{NA} means the tag is
 absent: a record without hard clips is then trusted, a hard-clipped one
 is rejected.}
+
+\item{implicit_unmodified}{Logical. When \code{TRUE}, unlisted canonical bases
+of every entry carrying \code{mod_code} are returned with \code{mod_prob = 0},
+whatever the entry's flag. Default \code{FALSE}: only the \code{.} flag does that.}
 }
 \value{
 A named \code{list} with two \code{data.frame} elements:
@@ -34,13 +48,14 @@ A named \code{list} with two \code{data.frame} elements:
 \item{sites}{Reference-aligned modifications. Columns \code{position}
 (integer, 1-based genomic position) and \code{mod_prob} (numeric,
 ML value / 255). When the MM entry uses the \code{.} implicit-unmodified
-flag, also includes rows for unlisted canonical positions with
-\code{mod_prob = 0}.}
+flag, or \code{implicit_unmodified = TRUE}, also includes rows for
+unlisted canonical positions with \code{mod_prob = 0}.}
 \item{insertion_sites}{Modifications whose query base falls inside
 a CIGAR \code{I} interval (no reference position). Columns \code{query_pos}
 (integer, 1-based position in the read sequence) and \code{mod_prob}
 (numeric). Modifications inside soft/hard clips are still dropped.
-Implicit-zero positions (\code{.} flag) inside insertions are not emitted.}
+Implicit-zero positions (\code{.} flag or \code{implicit_unmodified}) inside
+insertions are not emitted.}
 }
 Returns both frames empty (zero rows, same columns) when the
 requested modification is not present or the tags are malformed.
@@ -70,7 +85,10 @@ information and are not returned. An entry with \strong{no} flag is treated
 like \verb{?}. This deliberately deviates from the SAM specification (which
 treats a missing flag as \code{.}): older basecallers that write no flag list
 only CpG cytosines, so following the specification would report every
-non-CpG C as unmodified.
+non-CpG C as unmodified. \code{implicit_unmodified = TRUE} is the opt-in
+exception: unlisted canonical bases are then returned with \code{mod_prob = 0}
+whatever the flag (also \verb{?}), exactly as for \code{.}. This suits callers that
+list only the bases they call modified, such as fibertools m6A.
 
 A tag that cannot be interpreted is rejected as a whole, with a warning,
 and no calls are returned: an unparseable entry, a missing or negative

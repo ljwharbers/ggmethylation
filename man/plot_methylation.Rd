@@ -24,7 +24,11 @@ plot_methylation(
   show_ci = TRUE,
   call_threshold = NULL,
   call_ambiguous = NULL,
-  show_delta = FALSE
+  show_delta = FALSE,
+  smooth_method = c("loess", "bin"),
+  bin_width = 20L,
+  highlight = NULL,
+  highlight_colour = "#FFD54F"
 )
 }
 \arguments{
@@ -76,7 +80,8 @@ hue palette.}
 the smooth panel. When \code{NULL} (default), an adaptive span is computed per
 group as \code{max(0.15, min(0.75, 15 / n_unique_sites))}, targeting ~15 data
 points per local fit regardless of region size or CpG density. Pass an
-explicit value (e.g. \code{0.3}) to use a fixed span.}
+explicit value (e.g. \code{0.3}) to use a fixed span. Ignored with
+\code{smooth_method = "bin"}.}
 
 \item{panel_heights}{Numeric vector giving relative heights of the panels,
 top to bottom: the gene track (when \code{annotations} is given), one read
@@ -122,7 +127,9 @@ CIGAR strings (insertions, deletions) are displayed on reads. Insertions
 appear as purple I-beam markers spanning the full height of the read bar;
 deletions open a gap in the read bar and draw a thin black line. Smooth
 lines (and the delta area) are interrupted where at least 75\% of a
-group's reads spanning the whole deletion carry it. Set to \code{FALSE} to hide these
+group's reads spanning the whole deletion carry it (with
+\code{smooth_method = "bin"}, by leaving empty the bins that lie wholly inside
+such a deletion). Set to \code{FALSE} to hide these
 features.}
 
 \item{min_indel_size}{Non-negative number. Minimum size (in bp) for
@@ -142,10 +149,11 @@ without \code{sa_side} (built by hand, or by ggmethylation < 0.6.0) are
 marked at their clipped end(s) as before, from \code{clip_side}.}
 
 \item{show_ci}{Logical. When \code{TRUE} (default), a shaded ribbon showing the
-loess confidence interval (\code{lower}/\code{upper} from \code{\link[=smooth_methylation]{smooth_methylation()}})
-is drawn behind each smooth line in the smooth panel. Has no effect when
-fewer than 4 unique positions are available for a group/code (no CI is
-computed in that case). Set to \code{FALSE} to hide the ribbon.}
+loess confidence interval (\code{lower}/\code{upper} from \code{\link[=smooth_methylation]{smooth_methylation()}}),
+or with \code{smooth_method = "bin"} the per-bin standard-error band, is drawn
+behind each smooth line in the smooth panel. With loess it has no effect
+when fewer than 4 unique positions are available for a group/code (no CI
+is computed in that case). Set to \code{FALSE} to hide the ribbon.}
 
 \item{call_threshold}{\code{NULL} (default) or a number in \verb{[0, 1]}. With
 \code{NULL}, modification sites are coloured by a continuous probability
@@ -171,7 +179,9 @@ pulled toward 0.5 by basecaller uncertainty.
 Because binarised values are 0 or 1, positions with thin coverage
 contribute coarser values than with continuous probabilities, so the
 binary curve is noisier where few reads overlap. The loess span averages
-over neighbouring positions. Note that the loess fit weights every
+over neighbouring positions (with \code{smooth_method = "bin"}, each bin pools
+its calls, so the band does widen where coverage is thin). Note that the
+loess fit weights every
 position equally regardless of how many reads cover it, so the confidence
 ribbon (\code{show_ci}) reflects the scatter and density of positions, not read
 coverage: it does not widen where coverage is thin. Fitted values are
@@ -189,8 +199,10 @@ site is called at \code{call_threshold}. Requires \code{call_threshold}.}
 
 \item{show_delta}{Logical. When \code{TRUE}, and grouping yields exactly two
 groups, an additional panel is appended below the smooth panel showing
-the signed difference in loess-smoothed modification probability between
-the two groups (group2 - group1), filled with the colour of whichever
+the signed difference in smoothed modification probability between
+the two groups (group2 - group1; with \code{smooth_method = "bin"} the
+difference of the two groups' bin means, empty where either group's bin
+has no calls), filled with the colour of whichever
 group is higher. Requires \code{data} to be grouped (\code{group_tag} or \code{snv} in
 \code{\link[=read_methylation]{read_methylation()}}) with exactly two distinct group values and a single
 modification code; otherwise the panel is skipped with a message. It is
@@ -198,6 +210,48 @@ also skipped (with a message) when the two groups' smoothed values share
 no position, e.g. sites that do not overlap. Not
 supported for multi-sample data (\code{multi_methylation_data}); the argument
 is accepted there but ignored (with a message). Default \code{FALSE}.}
+
+\item{smooth_method}{\code{"loess"} (default) or \code{"bin"}: how the smooth panel
+(and the delta panel) summarises the sites. \code{"loess"} fits a loess curve
+to the per-position means (see \code{smooth_span}); its adaptive default span
+is at least 0.15, i.e. ~15\% of the region, too wide for nucleosome-scale
+signal such as Fiber-seq m6A. \code{"bin"} cuts the region into fixed bins of \code{bin_width}
+bases, anchored at the region start (bin \code{k} covers
+\code{start + k * bin_width} .. \code{start + (k + 1) * bin_width - 1}; the last bin
+is shorter when the region width is not a multiple), shared by every
+group, modification code and sample. Each bin reports the mean of the
+modification probability over all calls of a group (and code) in it,
+reads and positions pooled (with \code{call_threshold}, the fraction of
+methylated calls; with implicit-zero calls, e.g. m6A from an MM \code{.} flag
+or read with \code{implicit_unmodified}, the rate per canonical base), drawn as a line through the bin centres.
+The ribbon (\code{show_ci}) is the mean +/- 1.96 standard errors
+(\code{sd / sqrt(n)} over the bin's calls), \code{NA} for a bin with a single call.
+It treats calls as independent, which calls on one read are not, so it is
+a lower bound on the uncertainty. A bin without calls is left empty, so
+the line breaks there instead of bridging the gap, and a bin between two
+empty bins is drawn as a point; choose a \code{bin_width} that gives most bins
+a few calls (e.g. 100 or more for CpG 5mC). A bin lying wholly inside a
+consensus deletion (see \code{show_cigar}) is left empty too, in the smooth
+and the delta panel; a bin that only partly overlaps one keeps its value,
+so a deletion shorter than a bin does not break the line.}
+
+\item{bin_width}{A whole number >= 1: the bin width in bases for
+\code{smooth_method = "bin"} (default \code{20}). Ignored with \code{"loess"}.}
+
+\item{highlight}{\code{NULL} (default), or regions to shade across every panel
+(gene track, read panels, smooth and delta panels), e.g. significant
+regions, FIRE peaks or DMRs from another tool: a data frame with numeric
+columns \code{start} and \code{end} (1-based, inclusive, \code{start <= end}, no \code{NA})
+and an optional \code{chrom} column, or a \link[GenomicRanges:GRanges-class]{GenomicRanges::GRanges}. Ranges on
+another contig than the plotted region (by \code{chrom} or seqnames) are
+dropped; without a \code{chrom} column every row is taken to be on the
+region's contig. Ranges are clipped to the region, and each covers its
+bases whole (from \code{start - 0.5} to \code{end + 0.5}). The shading is drawn
+behind the data and changes no axis. When no range overlaps the region,
+a warning is given and nothing is shaded.}
+
+\item{highlight_colour}{A single colour for the \code{highlight} shading
+(default \code{"#FFD54F"}, amber), drawn semi-transparent.}
 }
 \value{
 A \link[patchwork:patchwork-package]{patchwork::patchwork} composite (also for ungrouped data), or,
@@ -208,9 +262,11 @@ saying so.
 Creates a ggplot2 visualisation of read-level base modification data,
 returned as a \link[patchwork:patchwork-package]{patchwork::patchwork} composite: an optional gene track, one
 read panel per sample (reads as bars with a coloured mark per modification
-site), a panel with the loess-smoothed mean modification probability (one
-line per group when the data is grouped, otherwise one overall line), and an
-optional delta panel (\code{show_delta}). Setting \code{call_threshold} switches to
+site), a panel with the loess-smoothed (or, with \code{smooth_method = "bin"},
+binned) mean modification probability (one line per group when the data is
+grouped, otherwise one overall line), and an optional delta panel
+(\code{show_delta}). Regions from other tools can be shaded across all panels
+with \code{highlight}. Setting \code{call_threshold} switches to
 binary calls: sites are coloured methylated/unmethylated and the smooth
 panel plots the fraction of methylated calls instead of the mean probability.
 }

@@ -9,8 +9,9 @@ Given a modBAM file (MM/ML tags) and a genomic region, `ggmethylation` returns a
 - the **read panel**: individual reads as horizontal bars, with a coloured mark
   at each modification site (colour encodes the modification probability from
   the ML tag);
-- the **smooth panel**: loess-smoothed mean modification probability, one line
-  per group when the reads are grouped and one overall line otherwise;
+- the **smooth panel**: loess-smoothed (or, with `smooth_method = "bin"`,
+  binned) mean modification probability, one line per group when the reads
+  are grouped and one overall line otherwise;
 - an optional **delta panel** (`show_delta = TRUE`) with the difference between
   two groups.
 
@@ -107,6 +108,19 @@ plot_methylation(
 `panel_heights` needs one value per panel, top to bottom (gene track, one read
 panel per sample, smooth panel, delta panel); `NULL` uses the defaults.
 
+For features narrower than the loess span (at least 15% of the region), use a
+binned mean instead, and shade regions found by another tool (DMRs, peaks)
+across all panels with `highlight`:
+
+```r
+plot_methylation(
+  meth,
+  smooth_method = "bin",  # mean per fixed bin instead of a loess curve
+  bin_width = 100,        # bin width in bp (default 20)
+  highlight = data.frame(chrom = "chr1", start = 4501, end = 5499)  # or a GRanges
+)
+```
+
 ### Sorting
 
 Reads are packed into lanes per group, in the order given by `sort_by`. The
@@ -159,7 +173,9 @@ plot_insertion_locus(meth, loci[1L, ])
 ## Exporting
 
 `write_methylation()` writes the per-read table and the per-call table to
-tab-separated files (or the calls as BED), optionally gzipped:
+tab-separated files (or the calls as BED), optionally gzipped. The reads
+table ends with the full alignment span (`bam_pos`, `bam_end`); for several
+samples, each sample's tables also end with a `sample` column:
 
 ```r
 write_methylation(meth, file.path(tempdir(), "locus"))                 # locus_reads.tsv, locus_sites.tsv
@@ -175,10 +191,16 @@ entries such as `C+mh`. Common codes:
 |------|-------------|
 | `m`  | 5-methylcytosine (5mC) |
 | `h`  | 5-hydroxymethylcytosine (5hmC) |
-| `a`  | 6-methyladenine (6mA) |
+| `a`  | 6-methyladenine (6mA, m6A) |
 
 Specify via the `mod_code` argument; several codes can be read at once
 (`mod_code = c("m", "h")`).
+
+For PacBio Fiber-seq m6A from fibertools, whose MM entries (`A+a`, `T-a`,
+without a flag) list only the bases called modified, add
+`implicit_unmodified = "a"` so that the other A and T bases count as
+unmodified; otherwise every mean is close to 1. ONT data from dorado
+(`A+a.`) does not need it. The vignette has a section on Fiber-seq data.
 
 ## Requirements
 

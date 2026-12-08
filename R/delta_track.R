@@ -1,6 +1,10 @@
 # Compute a signed methylation difference between exactly two groups over a
-# shared position grid. Returns NULL (with a message) when != 2 groups.
-.compute_group_delta = function(sites, group_col, span = NULL, n_grid = 200L) {
+# shared position grid. Returns NULL (with a message) when != 2 groups. With
+# `method = "bin"` the grid is the bin centres over `range` (the plotted
+# region; all sites when NULL), every group has every bin, and the delta is the
+# difference of the two groups' bin means, NA where either bin is empty.
+.compute_group_delta = function(sites, group_col, span = NULL, n_grid = 200L,
+                                method = "loess", bin_width = 20L, range = NULL) {
   groups = unique(sites[[group_col]])
   groups = sort(groups[!is.na(groups)])
   if (length(groups) != 2L) {
@@ -8,10 +12,15 @@
     return(NULL)
   }
 
-  all_pos = sites$position[!is.na(sites$position)]
-  grid = seq(min(all_pos), max(all_pos), length.out = n_grid)
-
-  smoothed = smooth_methylation(sites, group_col = group_col, span = span, grid = grid)
+  if (method == "bin") {
+    smoothed = smooth_methylation(sites, group_col = group_col, method = "bin",
+                                  bin_width = bin_width, range = range)
+    grid = smoothed$position[smoothed[[group_col]] == groups[1L]]
+  } else {
+    all_pos = sites$position[!is.na(sites$position)]
+    grid = seq(min(all_pos), max(all_pos), length.out = n_grid)
+    smoothed = smooth_methylation(sites, group_col = group_col, span = span, grid = grid)
+  }
   v1 = smoothed$mean_prob[smoothed[[group_col]] == groups[1L]]
   v2 = smoothed$mean_prob[smoothed[[group_col]] == groups[2L]]
   delta = v2 - v1
@@ -31,8 +40,9 @@
 
 # Ribbon data for the delta area: one "pos" band (0 .. max(delta, 0)) and one
 # "neg" band (min(delta, 0) .. 0) per stretch of non-NA delta values. The NA
-# rows that .insert_deletion_breaks() adds split the stretches, so the area is
-# interrupted over consensus deletions exactly like the smooth lines. Points
+# rows that .insert_deletion_breaks() adds (loess), or the bins masked by
+# .break_delta_on_deletions() (binned profile), split the stretches, so the
+# area is interrupted over consensus deletions exactly like the smooth lines. Points
 # where the delta changes sign are added at the interpolated zero crossing so
 # the two bands meet without a gap, and bands that are zero-height throughout
 # are dropped. Each row keeps the signed `delta` it was built from.
@@ -79,19 +89,37 @@
 # `fill_pos`/`fill_neg` default to the standalone diverging palette; callers
 # with a group palette in hand pass the two group colours instead, so the delta
 # area matches the groups in the panels above (pos = group 2, neg = group 1).
+#
+# With `mark_isolated` (the binned profile), a non-zero delta between two NA
+# values (a bin that an area cannot draw) gets a point in its sign's colour,
+# in a third layer; the layer is only added when there is such a value.
 .build_delta_panel = function(delta_df, region_start, region_end,
                                y_label = .delta_y_label(FALSE),
                                fill_pos = .DELTA_DIVERGING$pos,
-                               fill_neg = .DELTA_DIVERGING$neg) {
+                               fill_neg = .DELTA_DIVERGING$neg,
+                               mark_isolated = FALSE) {
   bands = .delta_ribbon_data(delta_df)
-  ggplot2::ggplot(bands, ggplot2::aes(x = .data$position)) +
+  p = ggplot2::ggplot(bands, ggplot2::aes(x = .data$position)) +
     ggplot2::geom_ribbon(
       ggplot2::aes(ymin = .data$ymin, ymax = .data$ymax,
                    fill = .data$sign, group = .data$run),
       alpha = 0.85, colour = NA
     ) +
     ggplot2::geom_hline(yintercept = 0, colour = .DELTA_DIVERGING$zero,
-                        linewidth = 0.4) +
+                        linewidth = 0.4)
+  if (isTRUE(mark_isolated)) {
+    lone = delta_df[.isolated_values(delta_df$position, delta_df$delta,
+                                     rep("delta", nrow(delta_df))), , drop = FALSE]
+    lone = lone[lone$sign %in% c("pos", "neg"), , drop = FALSE]
+    if (nrow(lone) > 0L) {
+      p = p + ggplot2::geom_point(
+        data = lone, ggplot2::aes(y = .data$delta, fill = .data$sign),
+        shape = 21, colour = "transparent", stroke = 0, size = 1.5,
+        show.legend = FALSE
+      )
+    }
+  }
+  p +
     ggplot2::scale_fill_manual(
       values = c(pos = fill_pos, neg = fill_neg),
       guide = "none"

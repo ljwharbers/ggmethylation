@@ -1,4 +1,4 @@
-# Smooth-line breaks at consensus deletions: deletion ranges per group and NA-break insertion into smoothed and delta data.
+# Smooth-line breaks at consensus deletions: deletion ranges per group, and NA-break insertion (loess) or bin masking (binned profile) in smoothed and delta data.
 
 .ordered_plot_groups = function(groups) {
   ordered = sort(unique(groups[!is.na(groups)]))
@@ -197,27 +197,68 @@
   ]
 }
 
-# Break smooth lines at consensus deletions when show_cigar is TRUE.
+# Binned profile: TRUE for each row of a bin table (`position` = bin centre,
+# one of `bins$centre`, from .bin_edges()) whose bin lies wholly inside one of
+# `deletion_ranges` of its own line: bin first base >= del_start and bin last
+# base <= del_end. `line` gives each row's key in `deletion_ranges[[key_col]]`.
+# A bin that only partly overlaps a deletion still has calls outside it and is
+# kept, so a deletion shorter than a bin masks nothing.
+.bins_in_deletions = function(position, line, deletion_ranges, key_col, bins) {
+  masked = logical(length(position))
+  if (nrow(deletion_ranges) == 0L || length(position) == 0L) return(masked)
+  idx = match(position, bins$centre)
+  first = bins$first[idx]
+  last = bins$last[idx]
+  for (i in seq_len(nrow(deletion_ranges))) {
+    masked = masked | (line %in% deletion_ranges[[key_col]][i] & !is.na(idx) &
+                         first >= deletion_ranges$del_start[i] &
+                         last <= deletion_ranges$del_end[i])
+  }
+  masked
+}
+
+# Break smooth lines at consensus deletions when show_cigar is TRUE. With
+# `bins` (the .bin_edges() of a binned profile), the bins lying wholly inside
+# a consensus deletion of their group are set to NA instead, and no rows are
+# added: the result is the bin table with some bins empty. Without `bins`
+# (loess), grid points inside the deletion are masked and break sentinels are
+# added at its edges (.insert_deletion_breaks()).
 .apply_deletion_breaks = function(smoothed, cigar_features, reads, group_col,
-                                  min_indel_size, show_cigar) {
+                                  min_indel_size, show_cigar, bins = NULL) {
   if (!isTRUE(show_cigar)) return(smoothed)
   ranges = .consensus_deletion_ranges(
     .large_deletions(cigar_features, min_indel_size), reads, group_col
   )
-  .insert_deletion_breaks(smoothed, ranges, group_col)
+  if (is.null(bins)) return(.insert_deletion_breaks(smoothed, ranges, group_col))
+  masked = .bins_in_deletions(smoothed$position, smoothed[[group_col]], ranges,
+                              group_col, bins)
+  for (col in intersect(c("mean_prob", "lower", "upper"), names(smoothed))) {
+    smoothed[[col]][masked] = NA_real_
+  }
+  smoothed
 }
 
 # Break the single delta line wherever *either* group has a consensus
 # deletion. The ranges are keyed by the real per-read group values ("1"/"2"),
 # so they are computed per group first and only then relabelled to the single
 # "delta" line - relabelling the delta line up front would match no range.
+# With `bins` (binned profile), the delta of each bin wholly inside either
+# group's deletion is set to NA, as in .apply_deletion_breaks(), and no rows
+# are added.
 .break_delta_on_deletions = function(delta_df, cigar_features, reads,
-                                     min_indel_size) {
+                                     min_indel_size, bins = NULL) {
   ranges = .consensus_deletion_ranges(
     .large_deletions(cigar_features, min_indel_size), reads, "group"
   )
   if (nrow(ranges) == 0L) return(delta_df)
   ranges$group = "delta"
+  if (!is.null(bins)) {
+    masked = .bins_in_deletions(delta_df$position, rep("delta", nrow(delta_df)),
+                                ranges, "group", bins)
+    delta_df$delta[masked] = NA_real_
+    delta_df$sign[masked] = NA_character_
+    return(delta_df)
+  }
   line = data.frame(position = delta_df$position, mean_prob = delta_df$delta,
                     group = "delta", stringsAsFactors = FALSE)
   line = .insert_deletion_breaks(line, ranges, "group")

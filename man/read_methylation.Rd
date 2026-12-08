@@ -18,7 +18,8 @@ read_methylation(
   drop_na_group = FALSE,
   include_duplicates = FALSE,
   include_qc_fail = FALSE,
-  seed = NULL
+  seed = NULL,
+  implicit_unmodified = NULL
 )
 }
 \arguments{
@@ -93,6 +94,31 @@ range (\code{abs(seed) <= .Machine$integer.max}). When given, downsampling
 uses \code{set.seed(seed)} so the same reads are picked on every call, and the
 caller's random number stream is restored afterwards. With \code{NULL},
 downsampling draws from the current random number stream.}
+
+\item{implicit_unmodified}{\code{NULL} (default) or a character vector of
+modification codes, each one of \code{mod_code}. For these codes every
+canonical base a read's MM entry does not list is reported as
+unmodified (\code{mod_prob = 0}), as the MM \code{.} flag does, whatever the
+entry's flag: it overrides \verb{?} and a missing flag too. Use it for
+callers that list only the bases they call modified, such as
+fibertools \verb{ft predict-m6a} (\verb{mod_code = "a", implicit_unmodified = "a"}): without it \verb{$sites} holds only those calls, so a per-read mean
+or smooth line is close to 1 everywhere. It is per code because the
+right choice differs between codes: the same switch on 5mC (\code{"m"})
+would report every non-CpG C as unmodified. Only bases with a
+reference position in the region are added (none inside insertions or
+clips), and a read without an MM entry for the code gets none. As with
+the \code{.} flag, bases inside insertions get no zero rows, so in
+\code{\link[=plot_insertion_locus]{plot_insertion_locus()}} the inserted block shows only the listed calls
+while the flanks show the rate. Both
+entries of a two-strand code (\code{A+a} and \code{T-a}) are filled, each on its
+own base. The cost is one row in \verb{$sites} per canonical base: for a
+two-strand m6A code one row per A and T, about 570 rows per read per
+kb of region on human reads (A and T are about 59\% of the genome),
+against about 50 calls per kb without it on PacBio Fiber-seq. A per-read mean or a smooth line
+over such a code is then a rate per A/T base (close to the fraction of
+A/T bases called modified), not the mean probability of the calls.
+Stored as \verb{$implicit_unmodified} and reported by \code{print()} and
+\code{summary()}.}
 }
 \value{
 A \code{methylation_data} object (S3 list) with elements:
@@ -137,6 +163,9 @@ optionally \code{group}.}
 \item{mod_code}{The modification code(s) used.}
 \item{group_tag}{The grouping tag used, or \code{NULL}.}
 \item{snv_position}{The SNV position used for grouping, or \code{NULL}.}
+\item{implicit_unmodified}{The codes whose unlisted bases were counted
+as unmodified (see \code{implicit_unmodified}); only present when that
+argument was given, so \verb{$implicit_unmodified} is \code{NULL} otherwise.}
 \item{sequences}{Named character vector of read sequences, keyed by
 \code{read_name}. Used internally by \code{\link[=plot_methylation]{plot_methylation()}} for variant
 overlay.}
@@ -171,7 +200,10 @@ MM/ML tags are parsed as described in the SAM specification (see the
 Details of the internal \code{parse_mm_ml()}), with one deliberate deviation:
 an MM entry without a \verb{?} or \code{.} flag is treated like \verb{?} (unlisted bases
 are not reported), because older basecallers that write no flag list only
-CpG sites. A read whose MM/ML tags are malformed or inconsistent with its
+CpG sites. \code{implicit_unmodified} is the opt-in exception, per code: for
+m6A from callers that list only the bases they call modified (e.g. PacBio
+Fiber-seq from fibertools, which writes \code{A+a} and \code{T-a} without a flag).
+A read whose MM/ML tags are malformed or inconsistent with its
 sequence (wrong number of ML values, unparseable skip counts, an \code{MN} tag
 that differs from the SEQ length, a hard-clipped alignment without an \code{MN}
 tag, ...) is kept in \verb{$reads} without any calls; a single warning reports

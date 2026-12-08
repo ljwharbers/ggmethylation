@@ -15,5 +15,8 @@
 \code{x}, invisibly.
 }
 \description{
-Print a multi_methylation_data object
+Prints the region, the modification codes and the number of reads (per
+group, when grouped) of each sample. When the samples were read with
+\code{implicit_unmodified} (see \code{\link[=read_methylation]{read_methylation()}}), it names the codes whose
+unlisted bases count as unmodified, or says that the samples differ.
 }

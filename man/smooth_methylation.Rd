@@ -2,14 +2,17 @@
 % Please edit documentation in R/smooth_methylation.R
 \name{smooth_methylation}
 \alias{smooth_methylation}
-\title{Smooth methylation probabilities per group using loess}
+\title{Smooth methylation probabilities per group using loess or fixed bins}
 \usage{
 smooth_methylation(
   sites,
   group_col = "group",
   mod_code_col = NULL,
   span = NULL,
-  grid = NULL
+  grid = NULL,
+  method = c("loess", "bin"),
+  bin_width = 20L,
+  range = NULL
 )
 }
 \arguments{
@@ -39,11 +42,41 @@ group's own position range, since loess \code{predict()} would otherwise
 extrapolate. Groups with 2 or 3 unique positions are interpolated via
 \code{stats::approx(..., rule = 1)} instead (also \code{NA} outside range), with
 \code{lower}/\code{upper} set to \code{NA_real_}; groups with a single position (or no
-non-\code{NA} sites) are \code{NA} at every grid position.}
+non-\code{NA} sites) are \code{NA} at every grid position. Ignored with
+\code{method = "bin"}.}
+
+\item{method}{\code{"loess"} (default) or \code{"bin"}. \code{"bin"} replaces the loess
+fit by a binned mean: bin \code{k} (0-based) covers positions
+\code{range[1] + k * bin_width} .. \code{range[1] + (k + 1) * bin_width - 1}, the
+last bin ending at \code{range[2]} (shorter when the width of \code{range} is not a
+multiple of \code{bin_width}). Every group and code shares these bins.
+\code{mean_prob} is the mean of \code{mod_prob} over all site rows of the group
+(and code) in the bin, pooled over reads and positions: with
+implicit-zero sites (from an MM \code{.} flag or \code{implicit_unmodified} in
+\code{\link[=read_methylation]{read_methylation()}}, e.g. Fiber-seq m6A) the rate per canonical base,
+and with 0/1 calls the fraction of modified calls. It is not the mean of
+per-position means that loess is fitted to. \code{lower} /
+\code{upper} are \verb{mean_prob -/+ 1.96 * sd(mod_prob) / sqrt(n)} over the same
+rows, clamped to \verb{[0, 1]}, and \code{NA} when the bin has fewer than 2 rows.
+This standard error treats calls as independent, which calls on one read
+are not, so the band is a lower bound on the uncertainty.}
+
+\item{bin_width}{Bin width in bases for \code{method = "bin"} (default 20).
+Ignored with \code{"loess"}.}
+
+\item{range}{For \code{method = "bin"}: the first and last base the bins cover,
+usually the plotted region. Sites outside it are ignored. When \code{NULL}
+(default), the minimum and maximum non-\code{NA} position over all sites passed
+in (not per group, and including sites with an \code{NA} group or
+\code{mod_prob}). Ignored with \code{"loess"}.}
 }
 \value{
 A data.frame with columns \code{position}, \code{mean_prob}, \code{lower},
-\code{upper}, and the grouping column. When \code{grid} is \code{NULL}, positions are a
+\code{upper}, and the grouping column. With \code{method = "bin"}, one row per bin
+per group (and code), bins in order, \code{position} the bin centre (the mean
+of its first and last base); a bin without sites has \code{NA} \code{mean_prob},
+\code{lower} and \code{upper} (rows are kept, so a line breaks there). With
+\code{"loess"}: when \code{grid} is \code{NULL}, positions are a
 regular grid of 200 points per group, spanning that group's own position
 range, with loess-predicted values. \code{mean_prob} is the loess fit and
 \code{lower}/\code{upper} the fit \verb{± 1.96 * se.fit}, all clamped to \verb{[0, 1]}.
@@ -53,9 +86,11 @@ sites contribute no rows. When \code{grid} is supplied, positions are the
 shared \code{grid} values for every group instead (see \code{grid} above).
 }
 \description{
-Computes loess-smoothed mean modification probability per group across
-genomic positions. Per-site means are calculated first, then a loess curve
-is fit and predicted on a regular grid of 200 points spanning the range
-of input positions.
+Computes the mean modification probability per group across genomic
+positions. With \code{method = "loess"} (the default), per-site means are
+calculated first, then a loess curve is fit and predicted on a regular grid
+of 200 points spanning the range of input positions. With \code{method = "bin"},
+the positions are cut into fixed bins of \code{bin_width} bases and every bin
+reports the mean over its site rows (see \code{method}).
 }
 \keyword{internal}

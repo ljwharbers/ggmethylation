@@ -47,14 +47,26 @@ per sample.
 The file names below are for a \code{methylation_data} object. For a
 \code{multi_methylation_data} object, \code{{prefix}} becomes \verb{\{prefix\}_\{sample\}}
 for each sample, e.g. \code{out/run_A_reads.tsv} and \code{out/run_B_reads.tsv} for
-\code{prefix = "out/run"} and samples \code{A} and \code{B}.
+\code{prefix = "out/run"} and samples \code{A} and \code{B}. Each sample's reads file and TSV
+sites file then end with a \code{sample} column holding the sample name. When
+any sample is grouped, every sample's reads and TSV sites files have the
+\code{group} column, \code{NA} for an ungrouped sample. So the per-sample files have
+the same columns and can be concatenated (e.g.
+\code{do.call(rbind, lapply(files, read.delim))}). A \code{methylation_data} object
+gets no \code{sample} column.
 
 \strong{Reads file} (\verb{\{prefix\}_reads.tsv[.gz]})
 
 Always written as TSV with a header line. Columns: \code{read_name}, \code{start},
-\code{end}, \code{strand}, \code{group} (only when the object carries a group tag),
-\code{mean_mod_prob}. \code{mean_mod_prob} is the per-read mean of \code{mod_prob} over
-all of the read's rows in \verb{$sites}, pooling every modification code in the
+\code{end}, \code{strand}, \code{group} (only when the object, or for a multi-sample
+object any sample, carries a group tag),
+\code{mean_mod_prob}, \code{bam_pos}, \code{bam_end}, \code{sample} (multi-sample objects
+only). \code{start} and \code{end} are clipped to the region; \code{bam_pos} and
+\code{bam_end} are the full alignment span (BAM POS and the last reference base
+of the CIGAR), written as \code{NA} for an object without them (e.g. one made by
+an older version of the package). \code{mean_mod_prob} is the per-read mean
+of \code{mod_prob} over all of the read's rows in \verb{$sites}, pooling every
+modification code in the
 object: with \code{mod_code = c("m", "h")} it averages 5mC and 5hmC
 probabilities together. For a per-code mean, keep one code in
 \code{data$sites} before writing (e.g.
@@ -64,7 +76,9 @@ called sites receive \code{NA}.
 \strong{Sites file — TSV} (\verb{\{prefix\}_sites.tsv[.gz]})
 
 Columns: \code{position}, \code{mod_prob}, \code{read_name}, \code{mod_code}, \code{group}
-(if present). Coordinates are 1-based (as stored in the object).
+(if present; for a multi-sample object, if present in any sample),
+\code{sample} (multi-sample objects only). Coordinates are
+1-based (as stored in the object).
 
 \strong{Sites file — BED} (\verb{\{prefix\}_sites.bed[.gz]})
 
