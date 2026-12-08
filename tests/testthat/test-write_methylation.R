@@ -126,3 +126,115 @@ test_that("write_methylation rejects sample names containing a path separator", 
                "must not contain a path separator: 'a/b'")
   expect_false(dir.exists(dir))
 })
+
+# bam_pos / bam_end and the per-sample `sample` column ---------------------
+
+test_that("reads TSV ends with bam_pos and bam_end, equal to data$reads", {
+  md = read_methylation(fixture_bam(), "chr1:2000-4000", group_tag = "HP")
+  prefix = file.path(tempfile("span"), "x")
+  write_methylation(md, prefix)
+  reads = utils::read.delim(paste0(prefix, "_reads.tsv"), stringsAsFactors = FALSE)
+  expect_identical(names(reads), c("read_name", "start", "end", "strand", "group",
+                                   "mean_mod_prob", "bam_pos", "bam_end"))
+  expect_identical(reads$read_name, md$reads$read_name)
+  expect_equal(reads$bam_pos, md$reads$bam_pos)
+  expect_equal(reads$bam_end, md$reads$bam_end)
+  # The full span reaches past the clipped one for reads overhanging the region.
+  expect_true(any(reads$bam_pos < reads$start | reads$bam_end > reads$end))
+
+  sites = utils::read.delim(paste0(prefix, "_sites.tsv"))
+  expect_identical(names(sites),
+                   c("position", "mod_prob", "read_name", "mod_code", "group"))
+})
+
+test_that("a single object gets no sample column", {
+  prefix = file.path(tempfile("nosample"), "x")
+  write_methylation(make_write_data(), prefix)
+  reads = utils::read.delim(paste0(prefix, "_reads.tsv"))
+  sites = utils::read.delim(paste0(prefix, "_sites.tsv"))
+  expect_false("sample" %in% names(reads))
+  expect_identical(names(sites), c("position", "mod_prob", "read_name", "mod_code"))
+})
+
+test_that("an object without bam_pos / bam_end writes them as NA", {
+  md = make_write_data()  # has bam_pos, no bam_end
+  prefix = file.path(tempfile("nospan"), "x")
+  write_methylation(md, prefix)
+  reads = utils::read.delim(paste0(prefix, "_reads.tsv"))
+  expect_identical(names(reads), c("read_name", "start", "end", "strand",
+                                   "mean_mod_prob", "bam_pos", "bam_end"))
+  expect_equal(reads$bam_pos, md$reads$bam_pos)
+  expect_true(all(is.na(reads$bam_end)))
+
+  md$reads$bam_pos = NULL
+  write_methylation(md, prefix, sites = FALSE)
+  reads = utils::read.delim(paste0(prefix, "_reads.tsv"))
+  expect_true(all(is.na(reads$bam_pos)))
+  expect_true(all(is.na(reads$bam_end)))
+})
+
+test_that("multi-sample files carry a sample column and concatenate", {
+  bam = fixture_bam()
+  md_a = read_methylation(bam, "chr1:2000-4000", group_tag = "HP")
+  md_b = read_methylation(bam, "chr1:2000-4000", group_tag = "HP",
+                          max_reads = 10, seed = 1)
+  multi = merge_methylation(A = md_a, B = md_b)
+  dir = tempfile("multisample")
+  prefix = file.path(dir, "run")
+  write_methylation(multi, prefix)
+
+  read_cols = c("read_name", "start", "end", "strand", "group",
+                "mean_mod_prob", "bam_pos", "bam_end", "sample")
+  site_cols = c("position", "mod_prob", "read_name", "mod_code", "group", "sample")
+  for (s in c("A", "B")) {
+    reads = utils::read.delim(file.path(dir, sprintf("run_%s_reads.tsv", s)),
+                              stringsAsFactors = FALSE)
+    sites = utils::read.delim(file.path(dir, sprintf("run_%s_sites.tsv", s)),
+                              stringsAsFactors = FALSE)
+    expect_identical(names(reads), read_cols)
+    expect_identical(names(sites), site_cols)
+    expect_true(all(reads$sample == s))
+    expect_true(all(sites$sample == s))
+    expect_equal(reads$bam_pos, multi$samples[[s]]$reads$bam_pos)
+    expect_equal(reads$bam_end, multi$samples[[s]]$reads$bam_end)
+  }
+
+  files = file.path(dir, c("run_A_reads.tsv", "run_B_reads.tsv"))
+  all_reads = do.call(rbind, lapply(files, utils::read.delim,
+                                    stringsAsFactors = FALSE))
+  expect_identical(names(all_reads), read_cols)
+  expect_equal(nrow(all_reads), nrow(md_a$reads) + nrow(md_b$reads))
+  expect_equal(as.vector(table(all_reads$sample)[c("A", "B")]),
+               c(nrow(md_a$reads), nrow(md_b$reads)))
+
+  # BED stays a plain 6-column BED, without a sample column.
+  write_methylation(multi, prefix, format = "bed", reads = FALSE)
+  bed = utils::read.delim(file.path(dir, "run_A_sites.bed"), header = FALSE)
+  expect_equal(ncol(bed), 6L)
+  expect_equal(nrow(bed), nrow(md_a$sites))
+})
+
+test_that("the new columns survive gzip compression", {
+  multi = make_multi_write_data()
+  dir = tempfile("multigzcols")
+  prefix = file.path(dir, "run")
+  write_methylation(multi, prefix, gzip = TRUE)
+  reads = utils::read.delim(gzfile(file.path(dir, "run_B_reads.tsv.gz")),
+                            stringsAsFactors = FALSE)
+  sites = utils::read.delim(gzfile(file.path(dir, "run_B_sites.tsv.gz")),
+                            stringsAsFactors = FALSE)
+  expect_identical(names(reads), c("read_name", "start", "end", "strand",
+                                   "mean_mod_prob", "bam_pos", "bam_end", "sample"))
+  expect_equal(reads$bam_pos, 99990L)
+  expect_identical(reads$sample, "B")
+  expect_identical(sites$sample, c("B", "B"))
+})
+
+test_that("single-sample BED output is unchanged by the new columns", {
+  md = read_methylation(fixture_bam(), "chr1:2000-4000", group_tag = "HP")
+  prefix = file.path(tempfile("bedsingle"), "x")
+  write_methylation(md, prefix, format = "bed", reads = FALSE, gzip = TRUE)
+  bed = utils::read.delim(gzfile(paste0(prefix, "_sites.bed.gz")), header = FALSE)
+  expect_equal(ncol(bed), 6L)
+  expect_equal(nrow(bed), nrow(md$sites))
+})
