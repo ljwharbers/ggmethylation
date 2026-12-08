@@ -12,7 +12,10 @@
 #' Details of the internal `parse_mm_ml()`), with one deliberate deviation:
 #' an MM entry without a `?` or `.` flag is treated like `?` (unlisted bases
 #' are not reported), because older basecallers that write no flag list only
-#' CpG sites. A read whose MM/ML tags are malformed or inconsistent with its
+#' CpG sites. `implicit_unmodified` is the opt-in exception, per code: for
+#' m6A from callers that list only the bases they call modified (e.g. PacBio
+#' Fiber-seq from fibertools, which writes `A+a` and `T-a` without a flag).
+#' A read whose MM/ML tags are malformed or inconsistent with its
 #' sequence (wrong number of ML values, unparseable skip counts, an `MN` tag
 #' that differs from the SEQ length, a hard-clipped alignment without an `MN`
 #' tag, ...) is kept in `$reads` without any calls; a single warning reports
@@ -79,6 +82,28 @@
 #'   uses `set.seed(seed)` so the same reads are picked on every call, and the
 #'   caller's random number stream is restored afterwards. With `NULL`,
 #'   downsampling draws from the current random number stream.
+#' @param implicit_unmodified `NULL` (default) or a character vector of
+#'   modification codes, each one of `mod_code`. For these codes every
+#'   canonical base a read's MM entry does not list is reported as
+#'   unmodified (`mod_prob = 0`), as the MM `.` flag does, whatever the
+#'   entry's flag: it overrides `?` and a missing flag too. Use it for
+#'   callers that list only the bases they call modified, such as
+#'   fibertools `ft predict-m6a` (`mod_code = "a", implicit_unmodified =
+#'   "a"`): without it `$sites` holds only those calls, so a per-read mean
+#'   or smooth line is close to 1 everywhere. It is per code because the
+#'   right choice differs between codes: the same switch on 5mC (`"m"`)
+#'   would report every non-CpG C as unmodified. Only bases with a
+#'   reference position in the region are added (none inside insertions or
+#'   clips), and a read without an MM entry for the code gets none. Both
+#'   entries of a two-strand code (`A+a` and `T-a`) are filled, each on its
+#'   own base. The cost is one row in `$sites` per canonical base: for a
+#'   two-strand m6A code one row per A and T, about 570 rows per read per
+#'   kb of region on human reads (A and T are about 59% of the genome),
+#'   against about 50 calls per kb without it on PacBio Fiber-seq. A per-read mean or a smooth line
+#'   over such a code is then a rate per A/T base (close to the fraction of
+#'   A/T bases called modified), not the mean probability of the calls.
+#'   Stored as `$implicit_unmodified` and reported by `print()` and
+#'   `summary()`.
 #'
 #' @return A `methylation_data` object (S3 list) with elements:
 #'   \describe{
@@ -122,6 +147,9 @@
 #'     \item{mod_code}{The modification code(s) used.}
 #'     \item{group_tag}{The grouping tag used, or `NULL`.}
 #'     \item{snv_position}{The SNV position used for grouping, or `NULL`.}
+#'     \item{implicit_unmodified}{The codes whose unlisted bases were counted
+#'       as unmodified (see `implicit_unmodified`); only present when that
+#'       argument was given, so `$implicit_unmodified` is `NULL` otherwise.}
 #'     \item{sequences}{Named character vector of read sequences, keyed by
 #'       `read_name`. Used internally by [plot_methylation()] for variant
 #'       overlay.}
@@ -172,10 +200,18 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
                              drop_na_group = FALSE,
                              include_duplicates = FALSE,
                              include_qc_fail = FALSE,
-                             seed = NULL) {
+                             seed = NULL,
+                             implicit_unmodified = NULL) {
   # --- 1. Validate inputs ---
   if (is.factor(mod_code)) mod_code = as.character(mod_code)
   mod_code = unique(.check_character(mod_code, "mod_code"))  # drop accidental duplicates
+  if (is.factor(implicit_unmodified)) implicit_unmodified = as.character(implicit_unmodified)
+  implicit_unmodified = .check_character(implicit_unmodified, "implicit_unmodified",
+                                         choices = mod_code, allow_null = TRUE)
+  # In `mod_code` order, without duplicates.
+  if (!is.null(implicit_unmodified)) {
+    implicit_unmodified = mod_code[mod_code %in% implicit_unmodified]
+  }
 
   .check_string(bam, "bam")
   if (!is.null(group_tag)) {
@@ -237,7 +273,8 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
     }
     warning("No reads found in region '", region, "' (", kinds,
             " alignments are not counted).", call. = FALSE)
-    return(empty_methylation_data(gr, mod_code, result_tag, snv$position))
+    return(empty_methylation_data(gr, mod_code, result_tag, snv$position,
+                                  implicit_unmodified))
   }
   .check_mm_tags(bam_data, mod_code)
 
@@ -264,7 +301,8 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   reads = .filter_reads(reads, bam_data, min_mapq, strand_filter, min_read_length)
   if (nrow(reads) == 0L) {
     warning("No reads remain after applying filters.", call. = FALSE)
-    return(empty_methylation_data(gr, mod_code, result_tag, snv$position))
+    return(empty_methylation_data(gr, mod_code, result_tag, snv$position,
+                                  implicit_unmodified))
   }
 
   # --- 5. Grouping by SNV genotype ---
@@ -274,7 +312,8 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
     if (nrow(reads) == 0L) {
       warning("No reads carry REF or ALT at SNV position ", snv$position, ".",
               call. = FALSE)
-      return(empty_methylation_data(gr, mod_code, "SNV", snv$position))
+      return(empty_methylation_data(gr, mod_code, "SNV", snv$position,
+                                    implicit_unmodified))
     }
     group_tag = "SNV"
   }
@@ -288,11 +327,12 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
     # without a group.
     warning("No reads with a group remain for `per_group_downsample = TRUE`, ",
             "which drops reads without a group.", call. = FALSE)
-    return(empty_methylation_data(gr, mod_code, result_tag, snv$position))
+    return(empty_methylation_data(gr, mod_code, result_tag, snv$position,
+                                  implicit_unmodified))
   }
 
   # --- 7. Parse MM/ML tags and CIGARs ---
-  parsed = .parse_read_mods(bam_data, reads, mod_code)
+  parsed = .parse_read_mods(bam_data, reads, mod_code, implicit_unmodified)
   sites = parsed$sites
   insertion_sites = parsed$insertion_sites
   cigar_features = parsed$cigar_features
@@ -336,7 +376,8 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   .new_methylation_data(
     reads = reads, sites = sites, insertion_sites = insertion_sites, region = gr,
     mod_code = mod_code, group_tag = group_tag, snv_position = snv$position,
-    sequences = sequences, cigars = cigars, cigar_features = cigar_features
+    sequences = sequences, cigars = cigars, cigar_features = cigar_features,
+    implicit_unmodified = implicit_unmodified
   )
 }
 
@@ -547,8 +588,9 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
 # tag are parsed once and all requested codes extracted together. Reads whose
 # tags are malformed keep no calls; one warning reports how many there were.
 # Returns list(sites, insertion_sites, cigar_features), not yet restricted to
-# the region.
-.parse_read_mods = function(bam_data, reads, mod_code) {
+# the region. `implicit_unmodified` (codes, or NULL) is passed to .parse_mods().
+.parse_read_mods = function(bam_data, reads, mod_code, implicit_unmodified = NULL) {
+  implicit_unmodified = as.character(implicit_unmodified)
   n = nrow(reads)
   sites_list = ins_list = cigar_list = vector("list", n)
   skipped = character(0)   # reason, named by read
@@ -571,7 +613,8 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
         cigar     = bam_data$cigar[i],
         pos       = bam_data$pos[i],
         mn        = if (is.null(mn_all)) NULL else mn_all[i],
-        dc        = dc
+        dc        = dc,
+        implicit_unmodified = implicit_unmodified
       ),
       ggmethylation_malformed_mm = function(e) e
     )
@@ -695,24 +738,26 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
   )
 }
 
+# `implicit_unmodified` becomes an element only when set, so an object read
+# without it is the same as one made before the option existed (and
+# `x$implicit_unmodified` is NULL for both).
 .new_methylation_data = function(reads, sites, insertion_sites, region, mod_code,
                                  group_tag, snv_position, sequences, cigars,
-                                 cigar_features) {
-  structure(
-    list(
-      reads           = reads,
-      sites           = sites,
-      insertion_sites = insertion_sites,
-      region          = region,
-      mod_code        = mod_code,
-      group_tag       = group_tag,
-      snv_position    = snv_position,
-      sequences       = sequences,
-      cigars          = cigars,
-      cigar_features  = cigar_features
-    ),
-    class = "methylation_data"
+                                 cigar_features, implicit_unmodified = NULL) {
+  x = list(
+    reads           = reads,
+    sites           = sites,
+    insertion_sites = insertion_sites,
+    region          = region,
+    mod_code        = mod_code,
+    group_tag       = group_tag,
+    snv_position    = snv_position,
+    sequences       = sequences,
+    cigars          = cigars,
+    cigar_features  = cigar_features
   )
+  if (length(implicit_unmodified) > 0L) x$implicit_unmodified = implicit_unmodified
+  structure(x, class = "methylation_data")
 }
 
 #' Create an empty methylation_data object
@@ -721,11 +766,14 @@ read_methylation = function(bam, region, mod_code = "m", group_tag = NULL,
 #' @param mod_code Character. Modification code.
 #' @param group_tag Character or NULL. Grouping tag.
 #' @param snv_position Integer or NULL. SNV position used for grouping.
+#' @param implicit_unmodified Character or NULL. Codes whose unlisted bases
+#'   count as unmodified (see [read_methylation()]).
 #'
 #' @return An empty `methylation_data` object.
 #'
 #' @keywords internal
-empty_methylation_data = function(gr, mod_code, group_tag, snv_position = NULL) {
+empty_methylation_data = function(gr, mod_code, group_tag, snv_position = NULL,
+                                  implicit_unmodified = NULL) {
   reads = .empty_reads()
   sites = .empty_sites()
   insertion_sites = .empty_insertion_sites()
@@ -738,7 +786,8 @@ empty_methylation_data = function(gr, mod_code, group_tag, snv_position = NULL) 
   .new_methylation_data(
     reads = reads, sites = sites, insertion_sites = insertion_sites, region = gr,
     mod_code = mod_code, group_tag = group_tag, snv_position = snv_position,
-    sequences = no_reads, cigars = no_reads, cigar_features = .empty_cigar_features()
+    sequences = no_reads, cigars = no_reads, cigar_features = .empty_cigar_features(),
+    implicit_unmodified = implicit_unmodified
   )
 }
 
@@ -806,7 +855,9 @@ empty_methylation_data = function(gr, mod_code, group_tag, snv_position = NULL) 
 #' The median aligned length is the reference span of each read's full
 #' alignment, not of the part inside the queried region. For grouped data
 #' the mean modification probability of each group is shown, one per code
-#' when the object holds several modification codes.
+#' when the object holds several modification codes. Codes read with
+#' `implicit_unmodified` (see [read_methylation()]) are named on their own
+#' line.
 #'
 #' @param x A `methylation_data` object.
 #' @param ... Additional arguments (ignored).
@@ -833,6 +884,10 @@ print.methylation_data = function(x, ...) {
     cat(sprintf("Median aligned length: %d bp\n", med_len))
   cat(sprintf("Modification sites: %d\n", nrow(x$sites)))
   cat(sprintf("Modification code(s): %s\n", paste(x$mod_code, collapse = ", ")))
+  if (length(x$implicit_unmodified) > 0L) {
+    cat(sprintf("Unlisted bases counted as unmodified for: %s\n",
+                paste(x$implicit_unmodified, collapse = ", ")))
+  }
 
   if (!is.null(x$group_tag)) {
     stats_df = .group_stats(x)
@@ -864,7 +919,10 @@ print.methylation_data = function(x, ...) {
 #'   span of each read's full alignment, `NA` without reads), `groups`
 #'   (per-group data frame with `group`, `n_reads`, `mean_mod_prob` and
 #'   `median_mod_prob`, or `NULL`) and `overall_mean_mod_prob` (mean
-#'   modification probability over all sites, `NA` without sites).
+#'   modification probability over all sites, `NA` without sites). When the
+#'   object was read with `implicit_unmodified`, an element
+#'   `implicit_unmodified` holds those codes; their means include the
+#'   unlisted bases as zeros.
 #'
 #'   With more than one modification code (e.g. `mod_code = c("m", "h")`)
 #'   the probabilities of different modifications are not pooled:
@@ -907,20 +965,22 @@ summary.methylation_data = function(object, ...) {
     }
   }
 
-  structure(
-    list(
-      region                = reg_str,
-      n_reads               = nrow(object$reads),
-      n_sites               = nrow(object$sites),
-      mod_code              = object$mod_code,
-      group_tag             = object$group_tag,
-      strand                = strand_df,
-      read_length           = rl,
-      groups                = groups_df,
-      overall_mean_mod_prob = overall_mean
-    ),
-    class = "summary.methylation_data"
+  out = list(
+    region                = reg_str,
+    n_reads               = nrow(object$reads),
+    n_sites               = nrow(object$sites),
+    mod_code              = object$mod_code,
+    group_tag             = object$group_tag,
+    strand                = strand_df,
+    read_length           = rl,
+    groups                = groups_df,
+    overall_mean_mod_prob = overall_mean
   )
+  # Only when set, as in the methylation_data object itself.
+  if (length(object$implicit_unmodified) > 0L) {
+    out$implicit_unmodified = object$implicit_unmodified
+  }
+  structure(out, class = "summary.methylation_data")
 }
 
 #' Print a summary of a methylation_data object
@@ -946,6 +1006,10 @@ print.summary.methylation_data = function(x, ...) {
   }
   cat(sprintf("Sites:             %d\n", x$n_sites))
   cat(sprintf("Modification:      %s\n", paste(x$mod_code, collapse = ", ")))
+  if (length(x$implicit_unmodified) > 0L) {
+    cat(sprintf("Implicit zeros:    %s (unlisted bases counted as unmodified)\n",
+                paste(x$implicit_unmodified, collapse = ", ")))
+  }
   cat(sprintf("Overall mean mod:  %s\n",
               .format_mod_means(x$overall_mean_mod_prob, na = "NA (no sites)")))
   if (!is.null(x$groups)) {

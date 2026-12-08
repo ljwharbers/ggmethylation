@@ -26,7 +26,10 @@
 #' like `?`. This deliberately deviates from the SAM specification (which
 #' treats a missing flag as `.`): older basecallers that write no flag list
 #' only CpG cytosines, so following the specification would report every
-#' non-CpG C as unmodified.
+#' non-CpG C as unmodified. `implicit_unmodified = TRUE` is the opt-in
+#' exception: unlisted canonical bases are then returned with `mod_prob = 0`
+#' whatever the flag (also `?`), exactly as for `.`. This suits callers that
+#' list only the bases they call modified, such as fibertools m6A.
 #'
 #' A tag that cannot be interpreted is rejected as a whole, with a warning,
 #' and no calls are returned: an unparseable entry, a missing or negative
@@ -52,27 +55,34 @@
 #'   length the MM/ML tags were written for). `NULL` or `NA` means the tag is
 #'   absent: a record without hard clips is then trusted, a hard-clipped one
 #'   is rejected.
+#' @param implicit_unmodified Logical. When `TRUE`, unlisted canonical bases
+#'   of every entry carrying `mod_code` are returned with `mod_prob = 0`,
+#'   whatever the entry's flag. Default `FALSE`: only the `.` flag does that.
 #'
 #' @return A named `list` with two `data.frame` elements:
 #'   \describe{
 #'     \item{sites}{Reference-aligned modifications. Columns `position`
 #'       (integer, 1-based genomic position) and `mod_prob` (numeric,
 #'       ML value / 255). When the MM entry uses the `.` implicit-unmodified
-#'       flag, also includes rows for unlisted canonical positions with
-#'       `mod_prob = 0`.}
+#'       flag, or `implicit_unmodified = TRUE`, also includes rows for
+#'       unlisted canonical positions with `mod_prob = 0`.}
 #'     \item{insertion_sites}{Modifications whose query base falls inside
 #'       a CIGAR `I` interval (no reference position). Columns `query_pos`
 #'       (integer, 1-based position in the read sequence) and `mod_prob`
 #'       (numeric). Modifications inside soft/hard clips are still dropped.
-#'       Implicit-zero positions (`.` flag) inside insertions are not emitted.}
+#'       Implicit-zero positions (`.` flag or `implicit_unmodified`) inside
+#'       insertions are not emitted.}
 #'   }
 #'   Returns both frames empty (zero rows, same columns) when the
 #'   requested modification is not present or the tags are malformed.
 #'
 #' @keywords internal
-parse_mm_ml = function(seq, mm_tag, ml_tag, mod_code, strand, cigar, pos, mn = NULL) {
+parse_mm_ml = function(seq, mm_tag, ml_tag, mod_code, strand, cigar, pos, mn = NULL,
+                       implicit_unmodified = FALSE) {
+  .check_flag(implicit_unmodified, "implicit_unmodified")
   parsed = tryCatch(
-    .parse_mods(seq, mm_tag, ml_tag, mod_code, strand, cigar, pos, mn = mn),
+    .parse_mods(seq, mm_tag, ml_tag, mod_code, strand, cigar, pos, mn = mn,
+                implicit_unmodified = if (implicit_unmodified) mod_code else character(0)),
     ggmethylation_malformed_mm = function(e) {
       warning("Malformed MM/ML tags, no calls returned: ", conditionMessage(e),
               call. = FALSE)
@@ -163,8 +173,11 @@ parse_mm_ml = function(seq, mm_tag, ml_tag, mod_code, strand, cigar, pos, mn = N
 # the row of `dc` (the CIGAR `I` operation) an inserted base sits in. Signals
 # `ggmethylation_malformed_mm` when the tags cannot be interpreted (see
 # parse_mm_ml()). `dc` may pass a precomputed decompose_cigar(cigar, pos).
+# `implicit_unmodified` names codes whose unlisted canonical bases are
+# returned with mod_prob = 0 whatever the entry's flag, as `.` does (see
+# read_methylation()).
 .parse_mods = function(seq, mm_tag, ml_tag, mod_codes, strand, cigar, pos,
-                       mn = NULL, dc = NULL) {
+                       mn = NULL, dc = NULL, implicit_unmodified = character(0)) {
   if (is.null(mm_tag) || length(mm_tag) == 0L || is.na(mm_tag) || !nzchar(mm_tag)) {
     return(.empty_mods())
   }
@@ -231,14 +244,22 @@ parse_mm_ml = function(seq, mm_tag, ml_tag, mod_code, strand, cigar, pos, mn = N
       q_listed = canon[listed]
       ref_listed = qmap$ref[q_listed]
       in_ins = is.na(ref_listed) & !is.na(qmap$ins_op[q_listed])
-      q_zero = if (e$flag == ".") canon[-listed] else integer(0)
-      if (length(listed) == 0L && e$flag == ".") q_zero = canon
-      ref_zero = qmap$ref[q_zero]
-      ref_zero = ref_zero[!is.na(ref_zero)]
+      # Unlisted canonical bases are unmodified (mod_prob = 0) for a code when
+      # the entry's flag is `.`, or when the code is in `implicit_unmodified`
+      # (whatever the flag). Decided per code: in `C+mh` one code may be
+      # filled and the other not. Only bases with a reference position count.
+      fill = e$flag == "." | e$codes %in% implicit_unmodified
+      ref_unlisted = integer(0)
+      if (any(fill & e$codes %in% mod_codes)) {
+        q_zero = if (length(listed) > 0L) canon[-listed] else canon
+        ref_unlisted = qmap$ref[q_zero]
+        ref_unlisted = ref_unlisted[!is.na(ref_unlisted)]
+      }
 
       for (ci in which(e$codes %in% mod_codes)) {
         code = e$codes[ci]
         ml = ml_tag[ml_offset + (seq_along(listed) - 1L) * length(e$codes) + ci]
+        ref_zero = if (fill[ci]) ref_unlisted else integer(0)
         position = c(ref_listed[!is.na(ref_listed)], ref_zero)
         site_pieces[[length(site_pieces) + 1L]] = data.frame(
           position = position,
