@@ -86,6 +86,14 @@ test_that("bins are anchored at the range start, shared by all groups", {
   expect_equal(b$position, c(6.5, 16.5, 26.5, 36.5, 44.5))
   expect_equal(b$mean_prob, c(NA, NA, 0.2, 1, NA))
   expect_equal(auto$position[auto$group == "A"], b$position)
+
+  # Rows that are not summarised (NA group, NA probability) still set the
+  # bins: here the anchor is 1, not group A's first site at 3.
+  s = data.frame(position = c(1, 2, 3, 12), mod_prob = c(1, NA, 0.5, 0.7),
+                 group = c(NA, "A", "A", "A"))
+  out = ggmethylation:::smooth_methylation(s, method = "bin", bin_width = 10L)
+  expect_equal(out$position, c(5.5, 11.5))
+  expect_equal(out$mean_prob, c(0.5, 0.7))
 })
 
 test_that("bins are computed per group and modification code", {
@@ -109,10 +117,15 @@ test_that("bins are computed per group and modification code", {
 })
 
 test_that("bin edge cases: no usable sites, sites outside the range", {
-  s = data.frame(position = c(5, NA), mod_prob = c(NA, 0.5), group = "A")
+  s = data.frame(position = c(NA, NA), mod_prob = c(NA, 0.5), group = "A")
   out = ggmethylation:::smooth_methylation(s, method = "bin", bin_width = 10L)
   expect_equal(nrow(out), 0L)
   expect_named(out, c("position", "mean_prob", "lower", "upper", "group"))
+  # A position without a probability still sets the (single) bin.
+  s = data.frame(position = c(5, NA), mod_prob = c(NA, 0.5), group = "A")
+  out = ggmethylation:::smooth_methylation(s, method = "bin", bin_width = 10L)
+  expect_equal(out$position, 5)
+  expect_true(is.na(out$mean_prob))
   # With a range, a group without usable sites still has every bin (all NA).
   out = ggmethylation:::smooth_methylation(s, method = "bin", bin_width = 10L,
                                            range = c(1, 20))
@@ -311,11 +324,74 @@ test_that("binned profile on the fixture: grouped, two codes and multi-sample", 
 
   pd = plot_methylation(md, smooth_method = "bin", bin_width = 100L, show_delta = TRUE)
   sm = pd[[2L]]$data
-  d = ggmethylation:::.compute_group_delta(md$sites, "group", method = "bin",
-                                           bin_width = 100L, range = c(1000, 7000))
-  g1 = sm$mean_prob[sm$group == "1"]
-  g2 = sm$mean_prob[sm$group == "2"]
-  expect_equal(d$delta, g2 - g1)
+  g1 = sm[sm$group == "1", ]
+  g2 = sm[sm$group == "2", ]
+  expect_equal(g1$position, g2$position)
+  expected = g2$mean_prob - g1$mean_prob
+  # The drawn area: every non-NA bin delta, in the band of its sign (bands
+  # also get interpolated zero crossings, which are not bins).
+  bands = pd[[3L]]$data
+  for (sgn in c("pos", "neg")) {
+    bd = bands[bands$sign == sgn & bands$position %in% g1$position, ]
+    want = g1$position %in% bd$position
+    expect_equal(bd$delta, expected[want])
+  }
+  drawn = unique(bands$position[bands$position %in% g1$position])
+  expect_setequal(drawn, g1$position[!is.na(expected) & expected != 0])
+})
+
+test_that("a bin between two empty bins is drawn as a point", {
+  m = ggmethylation:::.isolated_values(
+    position = c(1, 2, 3, 4, 5, 1, 2),
+    value = c(0.5, NA, 0.4, 0.6, NA, 0.2, NA),
+    line = c(rep("a", 5), "b", "b")
+  )
+  expect_equal(m, c(TRUE, FALSE, FALSE, FALSE, FALSE, TRUE, FALSE))
+
+  # Sparse sites (one position per ~100 bp) in 20 bp bins: most bins are
+  # isolated, and a line alone would draw none of them.
+  reads = data.frame(read_name = c("r1", "r2"), start = 1000L, end = 2000L,
+                     strand = "+", group = c("1", "2"), clip_side = NA_character_,
+                     sa_chrom = NA_character_, stringsAsFactors = FALSE)
+  pos = c(1010, 1120, 1230, 1300, 1325, 1500, 1720, 1890)
+  sites = data.frame(read_name = rep(c("r1", "r2"), each = length(pos)),
+                     position = rep(pos, 2),
+                     mod_prob = rep(c(0.2, 0.9), each = length(pos)),
+                     mod_code = "m", group = rep(c("1", "2"), each = length(pos)),
+                     stringsAsFactors = FALSE)
+  md = make_test_data(reads, sites)
+  md$group_tag = "HP"
+  expect_silent(p <- plot_methylation(md, smooth_method = "bin", show_delta = TRUE,
+                                      show_supplementary = FALSE))
+  sp = p[[2L]]
+  geoms = unname(vapply(sp$layers, function(l) class(l$geom)[1L], character(1L)))
+  # No ribbon (one call per bin), the line, then the points.
+  expect_equal(geoms, c("GeomLine", "GeomPoint"))
+  pts = sp$layers[[2L]]$data
+  # 1300 and 1325 sit in adjacent bins (1300-1319, 1320-1339), which the line
+  # joins; the other six bins are isolated.
+  expect_equal(sort(unique(pts$position)), c(1009.5, 1129.5, 1229.5, 1509.5, 1729.5, 1889.5))
+  expect_equal(nrow(pts), 2L * 6L)
+  expect_silent(ggplot2::ggplot_build(sp))
+
+  # The delta panel marks its isolated bins too, in the sign's colour.
+  dp = p[[3L]]
+  dgeoms = unname(vapply(dp$layers, function(l) class(l$geom)[1L], character(1L)))
+  expect_equal(dgeoms, c("GeomRibbon", "GeomHline", "GeomPoint"))
+  expect_equal(nrow(dp$layers[[3L]]$data), 6L)
+  expect_true(all(dp$layers[[3L]]$data$sign == "pos"))
+  # Drawn, not only built: geom_point() drops rows with an NA colour at draw
+  # time.
+  expect_silent(ggplot2::ggplotGrob(sp))
+  expect_silent(ggplot2::ggplotGrob(dp))
+  path = tempfile(fileext = ".png")
+  on.exit(unlink(path), add = TRUE)
+  expect_silent(ggplot2::ggsave(path, p, width = 8, height = 6, dpi = 50))
+
+  # Loess never adds the point layer.
+  pl = plot_methylation(md, show_supplementary = FALSE)
+  expect_false("GeomPoint" %in% vapply(pl[[2L]]$layers, function(l) class(l$geom)[1L],
+                                       character(1L)))
 })
 
 test_that("smooth_method and bin_width are checked", {

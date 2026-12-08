@@ -205,9 +205,12 @@ test_that("a highlighted figure renders to a PDF device without warnings", {
   p = plot_methylation(md, show_delta = TRUE, annotations = hl_genes(),
                        smooth_method = "bin", bin_width = 50L, highlight = hl_df)
   path = tempfile(fileext = ".pdf")
-  on.exit(unlink(path))
+  on.exit(unlink(path), add = TRUE)
   grDevices::pdf(path, width = 10, height = 8)
+  dev = grDevices::dev.cur()
+  on.exit(if (dev %in% grDevices::dev.list()) grDevices::dev.off(dev), add = TRUE,
+          after = FALSE)
   expect_silent(print(p))
-  grDevices::dev.off()
+  grDevices::dev.off(dev)
   expect_gt(file.size(path), 0)
 })

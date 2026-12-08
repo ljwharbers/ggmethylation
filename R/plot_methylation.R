@@ -141,9 +141,9 @@
 #'   `smooth_method = "bin"`.
 #' @param smooth_method `"loess"` (default) or `"bin"`: how the smooth panel
 #'   (and the delta panel) summarises the sites. `"loess"` fits a loess curve
-#'   to the per-position means (see `smooth_span`); its span is at least 0.15,
-#'   i.e. ~15% of the region, too wide for nucleosome-scale signal such as
-#'   Fiber-seq m6A. `"bin"` cuts the region into fixed bins of `bin_width`
+#'   to the per-position means (see `smooth_span`); its adaptive default span
+#'   is at least 0.15, i.e. ~15% of the region, too wide for nucleosome-scale
+#'   signal such as Fiber-seq m6A. `"bin"` cuts the region into fixed bins of `bin_width`
 #'   bases, anchored at the region start (bin `k` covers
 #'   `start + k * bin_width` .. `start + (k + 1) * bin_width - 1`; the last bin
 #'   is shorter when the region width is not a multiple), shared by every
@@ -156,8 +156,9 @@
 #'   (`sd / sqrt(n)` over the bin's calls), `NA` for a bin with a single call.
 #'   It treats calls as independent, which calls on one read are not, so it is
 #'   a lower bound on the uncertainty. A bin without calls is left empty, so
-#'   the line breaks there instead of bridging the gap; choose a `bin_width`
-#'   that gives most bins a few calls (e.g. 100 or more for CpG 5mC).
+#'   the line breaks there instead of bridging the gap, and a bin between two
+#'   empty bins is drawn as a point; choose a `bin_width` that gives most bins
+#'   a few calls (e.g. 100 or more for CpG 5mC).
 #' @param bin_width A whole number >= 1: the bin width in bases for
 #'   `smooth_method = "bin"` (default `20`). Ignored with `"loess"`.
 #' @param panel_heights Numeric vector giving relative heights of the panels,
@@ -355,11 +356,10 @@ plot_methylation = function(data, sort_by = NULL,
     line_width = line_width, min_indel_size = min_indel_size,
     panel_heights = panel_heights,
     show_cigar = show_cigar, show_supplementary = show_supplementary,
-    show_ci = show_ci, show_delta = show_delta
+    show_ci = show_ci, show_delta = show_delta,
+    smooth_method = smooth_method, bin_width = bin_width,
+    highlight_colour = highlight_colour
   )
-  .check_choice(smooth_method, "smooth_method", c("loess", "bin"))
-  bin_width = .check_number(bin_width, "bin_width", min = 1, whole = TRUE)
-  .check_colours(highlight_colour, "highlight_colour", n = 1L)
   highlight_ranges = NULL
   if (!is.null(highlight)) {
     highlight_ranges = .highlight_ranges(highlight, data$region)
@@ -540,12 +540,16 @@ plot_methylation = function(data, sort_by = NULL,
                                call_ambiguous, smooth_span, group_colours,
                                line_width, min_indel_size, panel_heights,
                                show_cigar, show_supplementary, show_ci,
-                               show_delta) {
+                               show_delta, smooth_method = "loess",
+                               bin_width = 20L, highlight_colour = "#FFD54F") {
   .check_flag(colour_strand, "colour_strand")
   .check_flag(show_cigar, "show_cigar")
   .check_flag(show_supplementary, "show_supplementary")
   .check_flag(show_ci, "show_ci")
   .check_flag(show_delta, "show_delta")
+  .check_choice(smooth_method, "smooth_method", c("loess", "bin"))
+  .check_number(bin_width, "bin_width", min = 1, whole = TRUE)
+  .check_colours(highlight_colour, "highlight_colour", n = 1L)
 
   # Checked here, not by .check_sort_by(), so the type is caught before the
   # "No reads" early return. An empty vector would make order() drop every read.

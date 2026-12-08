@@ -212,8 +212,9 @@
 #'   Ignored with `"loess"`.
 #' @param range For `method = "bin"`: the first and last base the bins cover,
 #'   usually the plotted region. Sites outside it are ignored. When `NULL`
-#'   (default), the minimum and maximum position over all sites passed in (not
-#'   per group). Ignored with `"loess"`.
+#'   (default), the minimum and maximum non-`NA` position over all sites passed
+#'   in (not per group, and including sites with an `NA` group or
+#'   `mod_prob`). Ignored with `"loess"`.
 #'
 #' @return A data.frame with columns `position`, `mean_prob`, `lower`,
 #'   `upper`, and the grouping column. With `method = "bin"`, one row per bin
@@ -242,6 +243,12 @@ smooth_methylation = function(sites, group_col = "group",
     id_cols = c(group_col, mod_code_col)
   }
   out_cols = c("position", "mean_prob", "lower", "upper", id_cols)
+  # Without a `range`, bins span every position passed in (whatever its group
+  # or probability), so they do not depend on which rows are summarised.
+  if (method == "bin" && is.null(range) && !is.null(sites)) {
+    all_pos = sites$position[!is.na(sites$position)]
+    if (length(all_pos) > 0L) range = c(min(all_pos), max(all_pos))
+  }
   if (!is.null(sites)) sites = sites[!is.na(sites[[group_col]]), , drop = FALSE]
 
   if (is.null(sites) || nrow(sites) == 0L) {
@@ -253,17 +260,13 @@ smooth_methylation = function(sites, group_col = "group",
 
   summarise = function(df) .smooth_group(df, span, grid)
   if (method == "bin") {
-    # One set of bins for every group and code: the given range, or the span
-    # of all usable sites passed in.
+    # One set of bins for every group and code (see above); no position at
+    # all leaves nothing to bin.
     if (is.null(range)) {
-      pos = sites$position[!is.na(sites$position) & !is.na(sites$mod_prob)]
-      if (length(pos) == 0L) {
-        out = data.frame(position = numeric(0L), mean_prob = numeric(0L),
-                         lower = numeric(0L), upper = numeric(0L))
-        for (col in id_cols) out[[col]] = sites[[col]][0L]
-        return(out)
-      }
-      range = c(min(pos), max(pos))
+      out = data.frame(position = numeric(0L), mean_prob = numeric(0L),
+                       lower = numeric(0L), upper = numeric(0L))
+      for (col in id_cols) out[[col]] = sites[[col]][0L]
+      return(out)
     }
     summarise = function(df) .bin_group(df, range, bin_width)
   }

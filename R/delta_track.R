@@ -88,19 +88,37 @@
 # `fill_pos`/`fill_neg` default to the standalone diverging palette; callers
 # with a group palette in hand pass the two group colours instead, so the delta
 # area matches the groups in the panels above (pos = group 2, neg = group 1).
+#
+# With `mark_isolated` (the binned profile), a non-zero delta between two NA
+# values (a bin that an area cannot draw) gets a point in its sign's colour,
+# in a third layer; the layer is only added when there is such a value.
 .build_delta_panel = function(delta_df, region_start, region_end,
                                y_label = .delta_y_label(FALSE),
                                fill_pos = .DELTA_DIVERGING$pos,
-                               fill_neg = .DELTA_DIVERGING$neg) {
+                               fill_neg = .DELTA_DIVERGING$neg,
+                               mark_isolated = FALSE) {
   bands = .delta_ribbon_data(delta_df)
-  ggplot2::ggplot(bands, ggplot2::aes(x = .data$position)) +
+  p = ggplot2::ggplot(bands, ggplot2::aes(x = .data$position)) +
     ggplot2::geom_ribbon(
       ggplot2::aes(ymin = .data$ymin, ymax = .data$ymax,
                    fill = .data$sign, group = .data$run),
       alpha = 0.85, colour = NA
     ) +
     ggplot2::geom_hline(yintercept = 0, colour = .DELTA_DIVERGING$zero,
-                        linewidth = 0.4) +
+                        linewidth = 0.4)
+  if (isTRUE(mark_isolated)) {
+    lone = delta_df[.isolated_values(delta_df$position, delta_df$delta,
+                                     rep("delta", nrow(delta_df))), , drop = FALSE]
+    lone = lone[lone$sign %in% c("pos", "neg"), , drop = FALSE]
+    if (nrow(lone) > 0L) {
+      p = p + ggplot2::geom_point(
+        data = lone, ggplot2::aes(y = .data$delta, fill = .data$sign),
+        shape = 21, colour = "transparent", stroke = 0, size = 1.5,
+        show.legend = FALSE
+      )
+    }
+  }
+  p +
     ggplot2::scale_fill_manual(
       values = c(pos = fill_pos, neg = fill_neg),
       guide = "none"
