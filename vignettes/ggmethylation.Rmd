@@ -30,9 +30,9 @@ and `plot_methylation()` returns a `patchwork` figure with, from top to bottom:
 - an optional **gene track** (`annotations`);
 - the **read panel**: one horizontal bar per read, with a coloured mark at
   each modification site (colour encodes the modification probability);
-- the **smooth panel**: the loess-smoothed mean modification probability per
-  position, one line per group (or one overall line when the reads are not
-  grouped), with a confidence ribbon;
+- the **smooth panel**: the loess-smoothed (or binned) mean modification
+  probability per position, one line per group (or one overall line when the
+  reads are not grouped), with a confidence ribbon;
 - an optional **delta panel** (`show_delta = TRUE`) with the difference
   between two groups.
 
@@ -195,6 +195,116 @@ and leaves them out of that fraction.
 plot_methylation(meth_hp, call_threshold = 0.5, call_ambiguous = 0.1)
 ```
 
+## Binned profile and highlighted regions
+
+The loess curve of the smooth panel uses a span of at least 15% of the
+region, which hides features much narrower than that. `smooth_method =
+"bin"` replaces it by a binned mean: the region is cut into bins of
+`bin_width` bases (default 20), starting at the region start, and each bin
+shows the mean over all calls of a group in it, pooled over reads and
+positions. All groups, modification codes, samples and the delta panel
+share the same bins. The ribbon is the mean plus or minus 1.96 standard
+errors of that mean. It treats the calls as independent, which calls on the
+same read are not, so it understates the uncertainty. A bin without calls
+breaks the line, and a bin between two empty bins is drawn as a point.
+Choose a `bin_width` that gives most bins a few calls; for CpG 5mC that is
+usually 100 bp or more.
+
+`highlight` shades regions behind the data of every panel. It takes a data
+frame with `start` and `end` columns (1-based, inclusive, and an optional
+`chrom` column) or a `GRanges`. ggmethylation does not call differentially
+modified regions itself; `highlight` is the way to show regions found by
+another tool. In the example data the two haplotypes swap their methylation
+level between about 4500 and 5500, and the range below is typed in by hand
+to stand in for such a result.
+
+```{r plot-bin-highlight, fig.height = 7}
+dmr = data.frame(chrom = "chr1", start = 4501, end = 5499)
+plot_methylation(meth_hp, smooth_method = "bin", bin_width = 100,
+                 highlight = dmr, show_delta = TRUE,
+                 panel_heights = c(1, 0.4, 0.3))
+```
+
+`highlight_colour` sets the colour of the shading. Ranges on another contig
+than the plotted region are dropped, the others are clipped to the region,
+and a warning is given when none of them overlaps it.
+
+## Fiber-seq m6A
+
+Fiber-seq marks accessible DNA with 6-methyladenine (m6A, MM code `a`), so
+the m6A calls on a single read show which stretches of that DNA molecule
+were open and which were covered by nucleosomes. This section has no live
+examples, because the example BAM holds only 5mC and 5hmC calls.
+
+```{r m6a-read, eval = FALSE}
+m6a = read_methylation("fiberseq.bam", "chr1:1000000-1010000", mod_code = "a")
+```
+
+Whether that is enough depends on how the caller wrote its MM tags.
+
+**PacBio data from fibertools.** `ft predict-m6a` writes MM entries
+`A+a` and `T-a` without a `?` or `.` flag, and lists only the bases it
+calls modified, all with ML >= 244. ggmethylation treats an entry without a
+flag like `?` (unlisted bases carry no information), because older
+basecallers that write no flag list only CpG sites. For these files that
+leaves only the modified calls in `$sites`, so every per-read mean and
+every smooth line is close to 1. `implicit_unmodified = "a"` reports every
+A and T that the entry does not list as unmodified (`mod_prob = 0`). On the
+fibertools test data (14 reads on chr1), `$sites` holds 13,014 rows with a
+mean of 0.9996 without the option, and 141,663 rows with a mean of 0.092
+with it.
+
+```{r m6a-pacbio, eval = FALSE}
+m6a = read_methylation("fiberseq.bam", "chr1:1000000-1010000",
+                       mod_code = "a", implicit_unmodified = "a")
+m6a   # the print-out names the codes read with implicit_unmodified
+```
+
+ONT data from dorado needs no option: dorado writes `A+a.`, and the `.`
+flag already means that unlisted bases are unmodified. The output is the
+same with and without `implicit_unmodified`.
+
+The option is set per code, because the right choice differs between
+codes. With `mod_code = c("m", "a")`, `implicit_unmodified = "a"` fills in
+the unlisted A and T bases but leaves 5mC alone; the same switch on `m`
+would report every C outside a CpG as unmodified. The cost is one row in
+`$sites` per A or T: about 570 rows per read per kb of aligned sequence,
+against about 50 calls per kb without it on PacBio Fiber-seq.
+
+With the unlisted bases filled in, a per-read mean or a smooth line is a
+rate per A/T base (close to the fraction of A and T bases called modified),
+not the mean probability of the calls. A nucleosome covers about 147 bp of
+DNA and the linker DNA between two nucleosomes is shorter, so the loess
+curve is far too smooth for this signal; use the binned profile with small bins:
+
+```{r m6a-bin, eval = FALSE}
+plot_methylation(m6a, smooth_method = "bin", bin_width = 20)
+```
+
+**Thresholds for binary calls.** `call_threshold` has to match the caller
+that wrote the calls, because callers spread their ML values differently.
+On ONT test data, a cutoff of ML >= 125 (`call_threshold = 0.49`) put calls
+inside 85% of nucleosomes, while fibertools used ML >= 225 (0.88) on the
+same data. PacBio fibertools calls all have ML >= 244, and the filled-in
+bases are 0, so any threshold above 0 and below 0.95 gives the same calls.
+
+```{r m6a-binary, eval = FALSE}
+plot_methylation(m6a, call_threshold = 0.88, smooth_method = "bin",
+                 bin_width = 20)
+```
+
+ggmethylation does not read the nucleosome, MSP (methyltransferase
+sensitive patch) or FIRE (Fiber-seq inferred regulatory element)
+annotations that fibertools writes, and it does no statistical testing.
+To show such results, pass them as `highlight` regions:
+
+```{r m6a-highlight, eval = FALSE}
+fire = read.delim("fire_peaks.bed", header = FALSE)[, 1:3]
+names(fire) = c("chrom", "start", "end")
+fire$start = fire$start + 1   # BED starts are 0-based, highlight is 1-based
+plot_methylation(m6a, smooth_method = "bin", bin_width = 20, highlight = fire)
+```
+
 ## Several modification codes
 
 `mod_code` takes several codes at once. Each read bar is then split into one
@@ -351,10 +461,16 @@ ggsave("my_methylation_plot.pdf", p, width = 10, height = 6)
 
 `write_methylation()` writes `$reads` and `$sites` to TSV, or the sites to
 BED (0-based, score `round(mod_prob * 1000)`, name `<read_name>:<mod_code>`),
-optionally gzip-compressed.
+optionally gzip-compressed. The reads TSV has the displayed span
+(`start`/`end`, clipped to the region) and ends with the full alignment
+span (`bam_pos`/`bam_end`). For a `multi_methylation_data` object every
+sample gets its own files, and its reads and sites TSV files end with a
+`sample` column, so the files of all samples can be stacked with `rbind()`.
 
 ```{r write}
 prefix = file.path(tempdir(), "synthetic_chr1")
+write_methylation(meth_hp, prefix)
+names(read.delim(paste0(prefix, "_reads.tsv")))
 write_methylation(meth_hp, prefix, format = "bed")
 list.files(dirname(prefix), pattern = "synthetic_chr1")
 readLines(paste0(prefix, "_sites.bed"), n = 3)

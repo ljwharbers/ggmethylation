@@ -201,9 +201,10 @@
 #'   multiple of `bin_width`). Every group and code shares these bins.
 #'   `mean_prob` is the mean of `mod_prob` over all site rows of the group
 #'   (and code) in the bin, pooled over reads and positions: with
-#'   implicit-zero sites (an MM `.` flag, e.g. Fiber-seq m6A) the rate per
-#'   canonical base, and with 0/1 calls the fraction of modified calls. It is
-#'   not the mean of per-position means that loess is fitted to. `lower` /
+#'   implicit-zero sites (from an MM `.` flag or `implicit_unmodified` in
+#'   [read_methylation()], e.g. Fiber-seq m6A) the rate per canonical base,
+#'   and with 0/1 calls the fraction of modified calls. It is not the mean of
+#'   per-position means that loess is fitted to. `lower` /
 #'   `upper` are `mean_prob -/+ 1.96 * sd(mod_prob) / sqrt(n)` over the same
 #'   rows, clamped to `[0, 1]`, and `NA` when the bin has fewer than 2 rows.
 #'   This standard error treats calls as independent, which calls on one read

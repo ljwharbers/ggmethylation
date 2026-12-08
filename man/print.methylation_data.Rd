@@ -18,5 +18,7 @@
 The median aligned length is the reference span of each read's full
 alignment, not of the part inside the queried region. For grouped data
 the mean modification probability of each group is shown, one per code
-when the object holds several modification codes.
+when the object holds several modification codes. Codes read with
+\code{implicit_unmodified} (see \code{\link[=read_methylation]{read_methylation()}}) are named on their own
+line.
 }

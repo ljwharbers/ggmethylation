@@ -4,7 +4,13 @@
 \alias{empty_methylation_data}
 \title{Create an empty methylation_data object}
 \usage{
-empty_methylation_data(gr, mod_code, group_tag, snv_position = NULL)
+empty_methylation_data(
+  gr,
+  mod_code,
+  group_tag,
+  snv_position = NULL,
+  implicit_unmodified = NULL
+)
 }
 \arguments{
 \item{gr}{A \link[GenomicRanges:GRanges-class]{GenomicRanges::GRanges} object.}
@@ -14,6 +20,9 @@ empty_methylation_data(gr, mod_code, group_tag, snv_position = NULL)
 \item{group_tag}{Character or NULL. Grouping tag.}
 
 \item{snv_position}{Integer or NULL. SNV position used for grouping.}
+
+\item{implicit_unmodified}{Character or NULL. Codes whose unlisted bases
+count as unmodified (see \code{\link[=read_methylation]{read_methylation()}}).}
 }
 \value{
 An empty \code{methylation_data} object.

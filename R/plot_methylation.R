@@ -150,8 +150,8 @@
 #'   group, modification code and sample. Each bin reports the mean of the
 #'   modification probability over all calls of a group (and code) in it,
 #'   reads and positions pooled (with `call_threshold`, the fraction of
-#'   methylated calls; with implicit-zero calls, e.g. m6A from an MM `.` flag,
-#'   the rate per canonical base), drawn as a line through the bin centres.
+#'   methylated calls; with implicit-zero calls, e.g. m6A from an MM `.` flag
+#'   or read with `implicit_unmodified`, the rate per canonical base), drawn as a line through the bin centres.
 #'   The ribbon (`show_ci`) is the mean +/- 1.96 standard errors
 #'   (`sd / sqrt(n)` over the bin's calls), `NA` for a bin with a single call.
 #'   It treats calls as independent, which calls on one read are not, so it is

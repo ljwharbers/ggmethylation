@@ -19,7 +19,10 @@ elements \code{region} (string), \code{n_reads}, \code{n_sites}, \code{mod_code}
 span of each read's full alignment, \code{NA} without reads), \code{groups}
 (per-group data frame with \code{group}, \code{n_reads}, \code{mean_mod_prob} and
 \code{median_mod_prob}, or \code{NULL}) and \code{overall_mean_mod_prob} (mean
-modification probability over all sites, \code{NA} without sites).
+modification probability over all sites, \code{NA} without sites). When the
+object was read with \code{implicit_unmodified}, an element
+\code{implicit_unmodified} holds those codes; their means include the
+unlisted bases as zeros.
 
 With more than one modification code (e.g. \code{mod_code = c("m", "h")})
 the probabilities of different modifications are not pooled:

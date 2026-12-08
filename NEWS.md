@@ -1,3 +1,55 @@
+# ggmethylation 0.8.0
+
+Support for Fiber-seq m6A (6-methyladenine) from PacBio, a binned profile
+for signal at nucleosome scale, shaded regions from other tools, and the
+full alignment span in the exported reads table. Reading and plotting with
+the default arguments give the same results as in 0.7.0.
+
+## New features
+
+- `read_methylation(implicit_unmodified = )` takes modification codes (each
+  one of `mod_code`) whose unlisted canonical bases are reported as
+  unmodified (`mod_prob = 0`), whatever the MM entry's flag. fibertools
+  `ft predict-m6a` writes unflagged `A+a` and `T-a` entries that list only
+  the bases it calls modified (all with ML >= 244), and ggmethylation treats
+  an entry without a flag like `?`, so `$sites` held only those calls and
+  every mean was close to 1. On the fibertools test data (14 reads on chr1),
+  `mod_code = "a"` gives 13,014 rows with a mean of 0.9996, and adding
+  `implicit_unmodified = "a"` gives 141,663 rows with a mean of 0.092, close to the
+  fraction of A/T bases called modified. The option adds about 570 rows per
+  read per kb of aligned sequence. It is set per code because the same
+  switch on 5mC would report every non-CpG C as unmodified. ONT data from
+  dorado (`A+a.`) needs no option: the output is identical with and without
+  it. The codes are stored as `$implicit_unmodified` (only when set), and
+  `print()` and `summary()` name them.
+- `plot_methylation(smooth_method = "bin", bin_width = 20L)` replaces the
+  loess curve by a binned mean. The bins are anchored at the region start
+  and shared by all groups, codes, samples and the delta panel. Each bin
+  shows the mean over all calls in it, reads and positions pooled, with a
+  band of +/- 1.96 standard errors (`sd / sqrt(n)`); because calls on one
+  read are not independent, the band is a lower bound on the uncertainty.
+  An empty bin breaks the line, and a bin between two empty bins is drawn as
+  a point. The loess default span (at least 15% of the region) is too wide
+  for nucleosome-scale m6A signal; bins of 20 bp are not.
+- `plot_methylation(highlight = , highlight_colour = )` shades regions, such
+  as DMRs or peaks called by another tool, behind the data of every panel
+  (gene track, read panels, smooth and delta panels). `highlight` is a data
+  frame with `start` and `end` (and an optional `chrom`) or a `GRanges`;
+  ranges on another contig are dropped and the rest are clipped to the
+  region. When no range overlaps the region, a warning is given.
+- `smooth_methylation()` (internal) has the arguments `method`, `bin_width`
+  and `range` for the binned profile.
+
+## Behaviour changes
+
+- The reads TSV of `write_methylation()` ends with two columns, `bam_pos`
+  and `bam_end` (the full alignment span; `start` and `end` stay clipped to
+  the region). For a `multi_methylation_data` object, the reads and sites TSV
+  files of each sample also end with a `sample` column, so the files of all
+  samples can be stacked with `rbind()`. Code that reads these files by
+  column position, or stacks them with files written by 0.7.0, needs
+  updating. The BED output is unchanged.
+
 # ggmethylation 0.7.0
 
 A correctness pass over reading, the insertion-locus functions, the variant

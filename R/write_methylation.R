@@ -26,8 +26,8 @@
 #' The file names below are for a `methylation_data` object. For a
 #' `multi_methylation_data` object, `{prefix}` becomes `{prefix}_{sample}`
 #' for each sample, e.g. `out/run_A_reads.tsv` and `out/run_B_reads.tsv` for
-#' `prefix = "out/run"` and samples `A` and `B`. Each sample's reads and TSV
-#' sites files then end with a `sample` column holding the sample name, so the
+#' `prefix = "out/run"` and samples `A` and `B`. Each sample's reads file and TSV
+#' sites file then end with a `sample` column holding the sample name, so the
 #' per-sample files have the same columns and can be concatenated (e.g.
 #' `do.call(rbind, lapply(files, read.delim))`). A `methylation_data` object
 #' gets no `sample` column.

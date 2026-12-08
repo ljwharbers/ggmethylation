@@ -22,6 +22,10 @@
 #      pdf() cannot draw)
 #   09 gene track from a small hand-written GTF (only with the Suggests
 #      packages read_annotations() needs; listed as skipped otherwise)
+#   10 grouped, binned profile (smooth_method = "bin", bin_width = 100) with
+#      a highlighted region and the delta panel
+#   11 two samples, binned profile (bin_width = 50), binary calls, a
+#      highlighted region given as a GRanges
 # The script stops with an error when any figure fails. Warnings are printed
 # per figure; on the pdf() device a font or encoding warning is an error.
 
@@ -153,6 +157,18 @@ if (length(missing_pkgs) == 0L) {
   results[nrow(results) + 1L, ] = list("09_gene_track.png", "skipped",
                                        paste("not installed:", paste(missing_pkgs, collapse = ", ")))
 }
+
+render("10_grouped_bin_highlight_delta.png",
+       plot_methylation(md_hp, smooth_method = "bin", bin_width = 100, show_delta = TRUE,
+                        highlight = data.frame(chrom = "chr1", start = 4501, end = 5499)))
+
+render("11_two_samples_bin_highlight.png", {
+  a = read_methylation(bam, region, group_tag = "HP", max_reads = 40, seed = 1)
+  b = read_methylation(bam, region, group_tag = "HP", max_reads = 40, seed = 2)
+  plot_methylation(merge_methylation(sample_A = a, sample_B = b),
+                   smooth_method = "bin", bin_width = 50, call_threshold = 0.5,
+                   highlight = GenomicRanges::GRanges("chr1", IRanges::IRanges(4501, 5499)))
+}, height = 10)
 
 # --- Report -------------------------------------------------------------------
 utils::write.table(results, file.path(out_dir, "figures.tsv"), sep = "\t",
