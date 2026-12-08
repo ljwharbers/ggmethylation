@@ -381,9 +381,13 @@ test_that("a bin between two empty bins is drawn as a point", {
   expect_equal(nrow(dp$layers[[3L]]$data), 6L)
   expect_true(all(dp$layers[[3L]]$data$sign == "pos"))
   # Drawn, not only built: geom_point() drops rows with an NA colour at draw
-  # time.
+  # time. (A null device, so no Rplots.pdf is left behind.)
+  grDevices::pdf(NULL)
+  dev = grDevices::dev.cur()
+  on.exit(if (dev %in% grDevices::dev.list()) grDevices::dev.off(dev), add = TRUE)
   expect_silent(ggplot2::ggplotGrob(sp))
   expect_silent(ggplot2::ggplotGrob(dp))
+  grDevices::dev.off(dev)
   path = tempfile(fileext = ".png")
   on.exit(unlink(path), add = TRUE)
   expect_silent(ggplot2::ggsave(path, p, width = 8, height = 6, dpi = 50))
