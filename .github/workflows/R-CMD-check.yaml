@@ -1,6 +1,8 @@
 # R CMD check on every push to main and every pull request: current R on
 # Linux, macOS and Windows, and the previous R release on Linux.
 # Bioconductor dependencies are resolved by pak through biocViews.
+# BH is pinned to 1.90.0-1: BiocParallel 1.46.0 (through Rsamtools) does not
+# compile against BH 1.93.0. Drop the pin once a BiocParallel release does.
 # The other pull request checks are in pr-checks.yaml.
 on:
   push:
@@ -68,7 +70,7 @@ jobs:
 
       - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
         with:
-          extra-packages: any::rcmdcheck
+          extra-packages: url::https://cran.r-project.org/src/contrib/Archive/BH/BH_1.90.0-1.tar.gz, any::rcmdcheck
           needs: check
 
       - uses: r-lib/actions/check-r-package@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
