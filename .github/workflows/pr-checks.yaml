@@ -14,6 +14,7 @@
 #   Coverage                 covr, in the job summary; never fails
 #
 # Every job's commands also run locally; see the scripts in tools/.
+# BH is pinned for the reason given in R-CMD-check.yaml.
 on:
   push:
     branches: [main]
@@ -50,7 +51,7 @@ jobs:
 
       - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
         with:
-          extra-packages: any::testthat
+          extra-packages: url::https://cran.r-project.org/src/contrib/Archive/BH/BH_1.90.0-1.tar.gz, any::testthat
 
       - name: Run test-integration.R (fails on any skip)
         run: |
@@ -84,7 +85,7 @@ jobs:
       - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
         with:
           dependencies: '"hard"'
-          extra-packages: roxygen2@${{ steps.roxygen.outputs.version }}
+          extra-packages: url::https://cran.r-project.org/src/contrib/Archive/BH/BH_1.90.0-1.tar.gz, roxygen2@${{ steps.roxygen.outputs.version }}
 
       - name: Regenerate man/ and NAMESPACE
         run: Rscript -e 'roxygen2::roxygenise()'
@@ -175,7 +176,7 @@ jobs:
 
       - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
         with:
-          extra-packages: any::pkgload
+          extra-packages: url::https://cran.r-project.org/src/contrib/Archive/BH/BH_1.90.0-1.tar.gz, any::pkgload
 
       - name: Render figures from the synthetic fixture
         run: Rscript tools/render_review_figures.R "$FIG_DIR"
@@ -228,7 +229,7 @@ jobs:
 
       - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
         with:
-          extra-packages: any::covr
+          extra-packages: url::https://cran.r-project.org/src/contrib/Archive/BH/BH_1.90.0-1.tar.gz, any::covr
 
       - name: Coverage per file
         run: Rscript tools/coverage_summary.R
